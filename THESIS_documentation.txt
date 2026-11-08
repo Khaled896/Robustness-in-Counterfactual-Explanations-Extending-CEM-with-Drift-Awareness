@@ -2143,7 +2143,7 @@ Content of the baseline file (same run as the table in 3.9.11):
 
 Evaluation stance for the comparison (supervisor guidance):
    - The aim is NOT to show that the extended method beats every
-     baseline.
+     baseline. 
    - The aim is to show how the method can be applied and extended, and
      that the work follows standard research practice (fixed baseline,
      same folds, same metrics, changes made one at a time).
@@ -2157,887 +2157,267 @@ Evaluation stance for the comparison (supervisor guidance):
      not a statistical test).
 
 ================================================================================
-CHAPTER 4: METHODOLOGY - PHASE 2 DRIFT-ROBUST EXTENSION (Pages 33-44, approximately 12 pages, 3,000 words)
+CHAPTER 4: METHODOLOGY - PHASE 2: SIMULATING DATA DRIFT AND DRIFT-ROBUST CEM
 ================================================================================
 
-PURPOSE: Describe drift-robust extension and design choices
-
-4.1: The Drift Problem Revisited (approximately 1.5 pages)
-
-4.1.1: Why Phase 1 Isn't Enough
-
-Current limitation:
-   Phase 1 CEM optimizes for single model version
-   After retraining: Same counterfactual may not work
-   Example: Valid for Model V1, invalid for Model V2
-
-Real-world scenario:
-
-   Year 1:
-      - Train classifier V1 on 2020 data
-      - Generate counterfactual CF1
-      - Advice given to user
-
-   Year 2:
-      - New data arrives
-      - Retrain to classifier V2
-      - Check CF1 against V2
-      - Problem: CF1 may no longer be valid!
-
-Impact:
-   User follows advice: "Increase income to X"
-   User increases income to exactly X
-   But new model predicts differently
-   Explanation became invalid through no fault of user
+PURPOSE: Describe how data drift is simulated on the existing dataset, and
+how the CEM objective is extended to account for it.
 
 ---
 
-4.1.2: Your Core Insight (from your scope)
+4.1: What "Drift" and "Time Step" Mean in This Thesis
 
-Solution approach:
-"Add robustness terms to the loss function, one per robustness notion. Each term has independent weight, enabling flexible combinations."
-
-Key innovation:
-   Modular design: Each notion independent
-   Flexible: Can combine or use individually
-   Extensible: Easy to add more terms
-
-From your scope:
-"Each notion can be switched on or off, or combined with the others, without needing to redesign the three terms the method already has."
-
----
-
-4.1.3: Why This Matters
-
-Novel contribution:
-   First to extend CEM for robustness
-   First to combine explainability + drift consideration
-   Addresses real-world deployment problem
-
-Modular design benefit:
-   Test each notion separately
-   Combine for comprehensive robustness
-   Future researchers can extend easily
-
-Practical importance:
-   Regulatory compliance (GDPR, AI Act)
-   User trust (stable recommendations)
-   System reliability (production deployment)
-
-Source material: Your Master Thesis Scope Section 4 (Proposed Approach)
+   - Phase 1 trains one classifier per fold and explains it. In practice a
+     deployed model is retrained when new data arrives, and a
+     counterfactual issued earlier may stop being valid for the retrained
+     model (Chapter 1, notion 1).
+   - Time step: one retraining of the classifier on the data available at
+     that point. It does NOT refer to real calendar time.
+   - The dataset has no time stamps, so the arrival of data over time is
+     simulated: the training rows of each fold are split into ordered
+     chunks, and chunk t is "the data that becomes available at step t".
+   - Supervisor guidance followed: drift is created by reorganising the
+     existing real data (ordering its rows into chunks), not by generating
+     a synthetic dataset.
 
 ---
 
-4.2: Ensemble Generation Strategy - Design Choices (approximately 2.5 pages)
+4.2: Design Decisions for the Drift Simulation
 
-4.2.1: Why Ensemble for Drift Representation?
+4.2.1: Why random chunks are not enough
+   - If the training rows are split into chunks at random, every chunk
+     comes from the same distribution (i.i.d.). Retraining on more such
+     chunks only adds data; nothing drifts.
+   - To create drift, the chunks must be ordered so that their
+     distribution changes from early to late steps.
 
-Core idea:
-"Generate multiple model versions representing possible futures"
+4.2.2: Type of drift chosen: label drift (prior shift)
+   - The share of malignant cases changes over time: early chunks contain
+     few malignant cases, later chunks many.
+   - Within each class the rows are assigned to chunks at random, so what a
+     malignant (or benign) case looks like stays the same over time. In
+     symbols: P(y) changes, P(x | y) does not.
+   - Considered and postponed: feature drift (ordering rows by a real
+     feature such as mean radius, plus noise). Not used for now; it may be
+     added later as a second drift type.
 
-From your scope:
-"Instead of retraining the model one time, it should be trained multiple times using slight changes for instance by bootstrapped resampling of the training dataset or random seed change or a synthetic shift in the data distribution. Each retrained model represents one particular way in which the model can be changed in the future."
+4.2.3: Two scenarios (one control, one drift)
+   - A_no_drift (control): every chunk has the fold's overall malignant
+     share (about 37%). Only the amount of data grows.
+   - B_label_drift: the malignant share of the chunks rises linearly from
+     15% (chunk 1) to 60% (chunk 7).
+   - Both are built by the same function; the only difference is the
+     planned malignant share per chunk.
+   - Why a control: without it, a counterfactual that becomes invalid at a
+     later step could simply be caused by "more data, so a different
+     model". Comparing B with A separates the effect of the drift from the
+     effect of retraining itself.
 
-Ensemble represents:
-   Different initialization randomness
-   Different training data subsets
-   Different distribution assumptions
-   Plausible future model states
+4.2.4: Number of chunks: T = 7
+   - Trade-off: more chunks = smoother drift, but smaller chunks. With only
+     2 chunks the change would be sudden.
+   - With about 455 training rows per fold, T = 7 gives chunks of 65 rows
+     (fold 5 has 456 training rows, so its first chunk has 66).
+   - Chunk 1 is the smallest training set any model sees (65 rows, about 10
+     of them malignant in scenario B). Its test accuracy is checked
+     explicitly (4.4).
 
-Logic:
-"If explanation works across many different model versions, it will likely work on future versions too"
+4.2.5: How the malignant count per chunk is computed
+   - Planned shares for B: 15%, 22.5%, 30%, 37.5%, 45%, 52.5%, 60%
+     (linear steps of 7.5 percentage points, average 37.5%).
+   - The planned counts (share x chunk size) are rescaled so that they add
+     up to exactly the fold's malignant training rows (170 in fold 1): no
+     row is invented, dropped or used twice.
+   - Rounding to whole rows: largest-remainder method.
+   - Result in fold 1: 10, 15, 19, 24, 29, 34, 39 malignant rows per chunk
+     = 15.4%, 23.1%, 29.2%, 36.9%, 44.6%, 52.3%, 60.0%. In every fold the
+     realised shares are within about 1 percentage point of the plan.
+   - Scenario A uses the same function with a flat plan (the fold's
+     overall share in every chunk); rounding makes single chunks differ by
+     one row (e.g. 36.9% vs 38.5%).
+   - Rows within a class are put in a random order with a fixed seed (0),
+     so the chunks are reproducible.
 
----
+4.2.6: Cumulative retraining (main setting)
+   - At step t the classifier is retrained from scratch on chunks 1..t
+     (all data available so far).
+   - Consequence: the drift is diluted. In B the malignant share of the
+     newest chunk goes from 15% to 60%, but the share in all data seen so
+     far only goes from 15% to 37%.
+   - Variant (NOT implemented, mention only): a sliding window, where the
+     model sees only the most recent k chunks. Old data is forgotten, so
+     the drift would show more strongly.
 
-4.2.2: Design Decision - Real Data Reorganization vs Synthesis
+4.2.7: No class balancing for the time-step models
+   - Phase 1 oversamples the training set to 50/50 (3.9.2).
+   - Here this would cancel exactly what is simulated: every model would
+     see 50/50, whatever the drift.
+   - So the time-step models are trained on the data as it arrives
+     (realistic: a retrained production model uses the data it gets).
+   - This is a deliberate difference from Phase 1. State it in the thesis
+     whenever Phase 2 numbers are compared with Phase 1 numbers.
 
-CRITICAL GUIDANCE FROM YOUR SCOPE:
+4.2.8: Scaler fitted on chunk 1 and kept fixed
+   - The StandardScaler is fitted on chunk 1 only (the data available at
+     the first step) and then used unchanged for all later steps and for
+     the test rows.
+   - Why: if it were refitted at each step, the same patient would get
+     different standardized values for every model, and a counterfactual
+     (computed in standardized space, 3.9.8) could not be checked against
+     the later models.
+   - Also realistic: at step 1 only chunk 1 exists, so no later data leaks
+     into preprocessing.
+   - Caveat: in B chunk 1 is about 85% benign, so the scaler's mean and std
+     describe mostly benign data; later, malignant-heavy data gets larger
+     standardized values. This changes the scale of the numbers, not the
+     correctness of the method.
 
-Problem with synthetic data:
-"When simulating data drift, creating a new synthetic data set does not allow one to evaluate properly how complex or trivial model's learning process will be."
+4.2.9: Same initial weights for every model
+   - The torch seed is reset to 0 before each time-step model is trained,
+     so all models of a fold start from the same random weights.
+   - Why: differences between the models then come only from the data they
+     saw, not from random initialization (initialization randomness
+     belongs to the separate "arbitrariness" notion, Chapter 1).
+   - Variant (not used): warm-starting each model from the previous one
+     (fine-tuning) instead of retraining from scratch.
 
-Solution endorsed by professor:
-"It is better to take an already existing data set and change its structure to simulate drift."
-
-Approved strategies:
-   1. Shuffling rows of data
-   2. Performing customized fold splitting
-   3. Creating quantiles within datasets
-   4. Optional: Gradual increase in target variable
-
-Benefit:
-"Thus, such an approach allows keeping data close to reality and providing full control over the way of adding drift."
-
-Why this approach works:
-   Real data: Maintains actual correlations
-   Controlled: You control how drift is introduced
-   Realistic: Models learn on real distributions
-   Flexible: Can simulate different drift types
-
----
-
-4.2.3: Five Ensemble Strategies
-
-STRATEGY A: Different Random Seeds
-
-   Description: Train same architecture on same data, vary initialization
-   What it represents: Weight initialization uncertainty
-   Implementation:
-      Seeds used: [42, 43, 44, 45, 46]
-      All else identical: Same data, architecture, hyperparameters
-   
-   Use in your ensemble: 5 models
-   Characteristics:
-      Fast to train
-      Models are diverse due to different initialization
-      Captures randomness in training
-   
-   Limitations:
-      Only captures initialization, not data variation
-      May produce similar models if problem is well-understood
-
----
-
-STRATEGY B: K-Fold Resampling (Bootstrapped)
-
-   Description: Train on different subsets via cross-validation
-   What it represents: Data sampling uncertainty
-   Implementation:
-      K folds: 5 folds for 5-fold cross-validation
-      For each fold: Train on 4 folds, use 1 as validation
-      All models on same full dataset (different portions)
-   
-   Use in your ensemble: 5 models
-   Characteristics:
-      Uses real data subsets
-      Captures data variability
-      Standard ML practice
-   
-   Limitations:
-      Models may be similar (same distribution)
-      Not true drift simulation
-
----
-
-STRATEGY C: Distribution Shift (Synthetic)
-
-   Description: Perturb features to simulate demographic drift
-   What it represents: Controlled distribution change
-   Implementation:
-      Shift amount: Gradually increase features by X%
-      Example: Increase all values by 5-20%
-      Creates synthetic "future" data
-   
-   Use in your ensemble: Optional (mentioned in scope)
-   Characteristics:
-      Explicitly simulates drift
-      Controlled, predictable changes
-      Synthetic but based on real data
-   
-   Limitations:
-      Requires knowing what drift to expect
-      Synthetic data may not reflect real drift
-      More complex implementation
+4.2.10: What stays the same as Phase 1
+   - Same dataset, same 5 folds (make_folds), same test rows per fold, same
+     classifier architecture and training settings (200 full-batch Adam
+     epochs, lr 1e-3).
 
 ---
 
-STRATEGY D: Quantile-Based Splits
+4.3: Implementation (drift_simulation.py)
 
-   Description: Partition data by value ranges
-   What it represents: Subpopulation heterogeneity
-   Implementation:
-      Sort by feature: Sort by first (or key) feature
-      Divide into quantiles: Split into equal-size segments
-      Train on each: Each model on one quantile
-   
-   Use in your ensemble: Optional (mentioned in scope)
-   Characteristics:
-      Captures demographic differences
-      Natural data segmentation
-      Real subpopulation variation
-   
-   Limitations:
-      Assumes clear stratification axis
-      May not capture all variation dimensions
-      Quantile boundaries may not align with concepts
+   - New file, separate from cem_prototype.py, so the Phase 1 baseline
+     stays exactly reproducible. It imports load_raw_data, make_folds and
+     train_classifier from cem_prototype.py.
+   - Constants: N_TIME_STEPS = 7, LABEL_SHARE_START = 0.15,
+     LABEL_SHARE_END = 0.60, SCENARIOS = (A_no_drift, B_label_drift).
+   - malignant_schedule(): planned malignant count per chunk (4.2.5).
+   - make_time_chunks(): splits one fold's training rows into 7 disjoint
+     chunks following the schedule; checks that every training row is
+     used exactly once.
+   - train_time_step_models(): one classifier per step, retrained from
+     scratch on chunks 1..t, no balancing, seed 0 (4.2.6, 4.2.7, 4.2.9).
+   - describe_time_steps(): per step, the data seen and the model's
+     behaviour on the fold's unchanged test rows.
+   - No counterfactual search yet: this step only checks that the
+     simulation produces drift.
+   - Output: console tables per fold and scenario, a mean-over-folds
+     table, and drift_time_steps_overview.csv (70 rows = 5 folds x 2
+     scenarios x 7 steps). Runtime: about 50 seconds.
 
----
-
-STRATEGY E: Combined (A + B) - YOUR CHOICE
-
-   Description: Use 5 models from Strategy A + 5 from Strategy B
-   Rationale:
-      Combines initialization uncertainty (A) + data variability (B)
-      Gets benefits of both approaches
-      Comprehensive uncertainty representation
-   
-   Implementation:
-      Part A: 5 models with different seeds [42, 43, 44, 45, 46]
-      Part B: 5 models with K-fold resampling (5 folds)
-      Total: 10 models in ensemble
-   
-   Why this choice:
-      Balances initialization and data uncertainty
-      Uses professor's recommendation (real data reorganization)
-      Practical ensemble size (10 models, not too large)
-      Covers main sources of model variability
-   
-   Source material: Your Master Thesis Scope Section 4 and professor feedback
+Columns of drift_time_steps_overview.csv (all "test" numbers are on the
+fold's unchanged test rows):
+   - chunk_size, chunk_malignant_share: size and malignant share of the
+     newest chunk (chunk t)
+   - rows_seen, seen_malignant_share: all training rows so far (chunks 1..t)
+   - test_accuracy, test_malignant_recall, test_benign_recall
+   - test_mean_p_malignant: average predicted probability of malignant
+   - test_predicted_malignant_share: share of test rows predicted malignant
+   - test_preds_changed_vs_prev: share of test rows whose predicted class
+     differs from the previous step's model (blank at step 1)
 
 ---
 
-4.2.4: Implementation Details
+4.4: Results of the Drift Simulation (no counterfactuals yet)
 
-Ensemble configuration:
-   Total ensemble size: 10 models
-   Training procedure: 
-      Same architecture as Phase 1 classifier
-      Same hyperparameters (c, β, γ, lr)
-      Different data/seeds per strategy
-   
-   Training efficiency:
-      Time per model: ~2-3 seconds (Breast Cancer is small)
-      Total ensemble training time: ~30 seconds
-      One-time cost (ensemble trained once)
-   
-   Data source:
-      Current: Breast Cancer Wisconsin (for validation)
-      Future: Your thesis dataset (larger scale)
-   
-   Scalability:
-      Ensemble generation: Easy to parallelize
-      Model size: 30KB per model × 10 = 300KB storage
-      Training: Can train multiple models in parallel
+Mean over the 5 folds (chunk_mal = newest chunk, seen_mal = all data so
+far, changed = test predictions changed vs the previous step):
 
----
+   Scenario A_no_drift (control)
+   step  rows  chunk_mal  seen_mal  acc    mal_rec  ben_rec  mean_p_mal  pred_mal  changed
+   1      65   0.371      0.371     0.960  0.920    0.983    0.360       0.353     -
+   2     130   0.369      0.370     0.963  0.929    0.983    0.362       0.357     0.021
+   3     195   0.369      0.370     0.970  0.934    0.992    0.362       0.353     0.011
+   4     260   0.369      0.370     0.968  0.943    0.983    0.366       0.362     0.009
+   5     325   0.369      0.370     0.967  0.939    0.983    0.369       0.360     0.009
+   6     390   0.378      0.371     0.972  0.953    0.983    0.368       0.366     0.009
+   7     455   0.382      0.373     0.977  0.957    0.989    0.367       0.364     0.009
 
-4.3: Drift Robustness Metric (approximately 2 pages)
+   Scenario B_label_drift
+   step  rows  chunk_mal  seen_mal  acc    mal_rec  ben_rec  mean_p_mal  pred_mal  changed
+   1      65   0.153      0.153     0.940  0.853    0.992    0.324       0.323     -
+   2     130   0.225      0.189     0.947  0.883    0.986    0.342       0.337     0.042
+   3     195   0.292      0.223     0.968  0.943    0.983    0.360       0.362     0.032
+   4     260   0.369      0.260     0.965  0.939    0.980    0.363       0.362     0.011
+   5     325   0.446      0.297     0.963  0.939    0.978    0.363       0.364     0.009
+   6     390   0.523      0.335     0.970  0.953    0.980    0.369       0.367     0.011
+   7     455   0.600      0.373     0.968  0.953    0.978    0.369       0.369     0.002
 
-4.3.1: Defining Robustness Quantitatively
+   (rows = 65.2 on average; fold 5 has one row more. Per-fold tables are
+   in the console output and in the CSV.)
 
-HOW TO MEASURE ROBUSTNESS:
-
-Three-step process:
-
-STEP 1: For Each Ensemble Model
-
-   For model M_i in {M1, M2, ..., M10}:
-      - Evaluate counterfactual x_cf on model M_i
-      - Check: Does M_i predict same flipped class?
-      - Record: YES or NO
-
-   Result: Binary agreement vector
-   Example: [YES, YES, NO, YES, YES, NO, YES, YES, NO, YES]
-
----
-
-STEP 2: Aggregate Across Ensemble
-
-   Count: How many models agree?
-      Count = number of YES votes
-      Example: 8 out of 10 = 8
-   
-   Calculate percentage:
-      Robustness = Count / Total Models × 100%
-      Example: 8/10 = 80%
-
----
-
-STEP 3: Interpret the Score
-
-   0% robustness:
-      Meaning: 0 out of 10 models agree (all flip back)
-      Note: Actually means 100% AGREE (0 failures)
-      Interpretation: ALL ensemble models have same prediction
-      Verdict: EXTREMELY ROBUST ✓
-   
-   50% robustness:
-      Meaning: 5 out of 10 models agree
-      Interpretation: Mixed agreement, some models disagree
-      Verdict: FRAGILE (may not survive retraining)
-   
-   100% robustness:
-      Meaning: 10 out of 10 models agree
-      Interpretation: Perfect agreement across ensemble
-      Verdict: VERY ROBUST (will definitely survive)
+What the numbers say (bullets to put in your own words):
+   - The simulation works as designed: in B the newest chunk's malignant
+     share rises from 0.153 to 0.600; in A it stays near 0.37.
+   - Even the smallest training set (chunk 1, 65 rows) gives a usable
+     model: accuracy 0.940 (B) and 0.960 (A).
+   - The drift does move the models, but only a little:
+       * Early in B the models see few malignant cases and lean towards
+         benign: they predict malignant for 32.3% of test rows at step 1
+         (A: 35.3%), and malignant recall is 0.853 (A: 0.920).
+       * The gap closes by step 3-4, because cumulative training dilutes
+         each new chunk (4.2.6).
+       * Test predictions that change from one step to the next: in B 4.2%
+         and 3.2% at steps 2-3, against 2.1% and 1.1% in A. From step 4 on,
+         both are about 1% or less.
+   - Step 7 uses the same 455 rows in both scenarios, yet the models are
+     not identical (accuracy 0.968 vs 0.977): the scaler was fitted on a
+     different chunk 1 (4.2.8), so the inputs are standardized differently.
+   - Interpretation (hypothesis, not tested): Breast Cancer Wisconsin is
+     very separable, so changing the class proportions moves the decision
+     boundary only slightly and mostly affects cases close to it.
+   - Why this still matters for counterfactuals: with kappa = 0 the
+     Phase 1 counterfactuals sit right at the decision boundary (3.4.3),
+     so even a small boundary shift may make them invalid. How often this
+     happens in B compared with A is the next experiment.
+   - Honest note: the drift effect on the classifiers is small. If later
+     results show little difference between A and B, this is a likely
+     reason. Stronger options exist (sliding window, a wider share range,
+     feature drift); none of them has been tried.
 
 ---
 
-4.3.2: Why Distance from Decision Boundary?
+4.5: Next Step (planned, not yet done)
 
-Beyond counting agreement:
-   Simple count: Just YES/NO
-   Better metric: HOW FAR from decision boundary?
-
-INTUITION:
-
-   Far from boundary:
-      Prediction is confident
-      Small model changes won't flip it
-      Robust to drift ✓
-   
-   Close to boundary:
-      Prediction is uncertain
-      Small model changes might flip it
-      Fragile to drift ✗
-
-MATHEMATICAL DEFINITION:
-
-   For each ensemble model M_i:
-      - Get probabilities: P(class_0), P(class_1), ..., P(class_k)
-      - Top probability: p_top (predicted class)
-      - Second highest: p_second
-      - Margin: distance = p_top - p_second
-   
-   Average margin:
-      Mean distance = average(all margins)
-   
-   Interpretation:
-      Larger margin = more robust
-      Smaller margin = more fragile
-      Margin = 0.5 = 50% ahead
-      Margin = 0.1 = barely ahead
-
-DECISION BOUNDARY VISUALIZATION:
-
-   Imagine 1D classification:
-      Predicted class changes at x = 0
-      Counterfactual at x = 0.05 (barely over)
-      Counterfactual at x = 0.50 (solidly over)
-   
-   Close to boundary (x = 0.05):
-      Small perturbations could push back
-      Fragile
-   
-   Far from boundary (x = 0.50):
-      Large perturbations needed to push back
-      Robust
+   - Run vanilla CEM (Phase 1 loss, unchanged) on the time-step models:
+     create counterfactuals with the model of an early step and check how
+     many are still valid for the models of the later steps, in A and in
+     B. This gives the "before" drift-robustness number that the extended
+     loss (4.6) is compared against.
 
 ---
 
-4.3.3: Connection to Decision Theory
-
-Robustness in decision theory:
-   Prediction = decision
-   Boundary distance = decision confidence
-   Robust decision: Holds under uncertainty
-   Fragile decision: Breaks under perturbation
-
-Information-theoretic view:
-   Large margin: High information
-   Confident prediction: Less affected by noise
-   Entropy consideration: More certain = more robust
-
-Why this matters:
-   Real models have noise
-   Training procedure introduces randomness
-   Boundary distance predicts real-world stability
-
-Source material: PHASE_2_PLAN.md section 2, PHASE_2_RESULTS.md
-
----
-
-4.4: Extended Loss Function (approximately 2 pages)
-
-4.4.1: Adding the Drift Term
-
-Phase 1 Loss Function (Review):
-   L(δ) = c·f_κ + β·||δ||₁ + ||δ||₂² + γ·AE_error
-
-Phase 2 Extended Loss Function:
-   L(δ) = c·f_κ + β·||δ||₁ + ||δ||₂² + γ·AE_error + λ_drift·drift_penalty
-                                                     ↑
-                                           NEW DRIFT TERM
-
-Interpretation:
-   Same four Phase 1 terms (unchanged)
-   Plus one new drift penalty term
-   Weight λ_drift controls relative importance
-   Can be turned off (λ_drift = 0 reduces to Phase 1)
-
----
-
-4.4.2: The Drift Penalty Function
-
-HOW IT WORKS (Plain English):
-
-   For each ensemble model M_i:
-      Step 1: Get predictions from M_i for counterfactual x_cf
-      Step 2: Extract probabilities for each class
-      Step 3: Compute margin: top_prob - second_prob
-      Step 4: Store this margin
-   
-   After all models:
-      Step 5: Average all margins
-      Step 6: Return NEGATIVE margin
-
-   Formula:
-      drift_penalty = -mean(margins across ensemble)
-
----
-
-WHY NEGATIVE SIGN:
-
-   Goal: Maximize distance from boundary (robust)
-   In loss minimization: Minimize loss
-   
-   If we return positive margin:
-      Larger margin → larger loss → optimizer avoids
-      Wrong! We want LARGER margin
-   
-   If we return negative margin:
-      Larger margin → larger negative → larger loss? No
-      Larger margin → smaller negative (more negative)
-      
-   Actually, let's think clearly:
-      We want: minimize -margin
-      This is equivalent to: maximize margin
-      So: optimizer makes margin as large as possible
-      Result: Robust counterfactual (far from boundary)
-
----
-
-EXAMPLE CALCULATION:
-
-   Ensemble models: 10 total
-   
-   Model 1: P(benign)=0.90, P(malignant)=0.10 → margin = 0.80
-   Model 2: P(benign)=0.85, P(malignant)=0.15 → margin = 0.70
-   Model 3: P(benign)=0.92, P(malignant)=0.08 → margin = 0.84
-   ... (7 more models)
-   
-   Average margin = 0.72 (hypothetical)
-   drift_penalty = -0.72
-   
-   In loss function:
-      λ_drift·drift_penalty = 1.0 × (-0.72) = -0.72
-      This REDUCES total loss
-      Optimizer prefers large margins
-
----
-
-4.4.3: Balancing the Drift Term
-
-Hyperparameter λ_drift:
-   Controls relative importance of drift robustness
-   Trade-off: Robustness vs proximity/sparsity
-
-DIFFERENT VALUES:
-
-   λ_drift = 0.0 (No drift consideration)
-      Behavior: Ignore ensemble, optimize only for Phase 1
-      Result: Phase 1 baseline (for comparison)
-      Use case: Speed-critical applications
-
-   λ_drift = 0.5 (Weak drift penalty)
-      Behavior: Slight preference for boundary distance
-      Result: Slightly more robust, slight proximity cost
-      Use case: Moderate robustness needs
-
-   λ_drift = 1.0 (Moderate drift penalty)
-      Behavior: Balanced drift and proximity consideration
-      Result: Good robustness, reasonable proximity
-      Use case: Production systems (RECOMMENDED)
-
-   λ_drift = 2.0 (Strong drift penalty)
-      Behavior: Heavy preference for boundary distance
-      Result: Very robust, higher proximity cost
-      Use case: Mission-critical applications
-
-   λ_drift = 5.0 (Very strong drift penalty)
-      Behavior: Extreme boundary distance priority
-      Result: Maximum robustness, large changes
-      Use case: Rarely needed
-
-   λ_drift = 10.0 (Extreme drift penalty)
-      Behavior: May find NO SOLUTION (infeasible)
-      Result: Can't balance all objectives
-      Use case: Testing limits
-
----
-
-4.4.4: Why Trade-offs Exist
-
-The fundamental constraint:
-   Moving further from boundary requires larger change
-   Larger change = worse proximity and sparsity
-   Can't have everything: robustness, proximity, sparsity simultaneously
-
-Mathematical insight:
-   Drift penalty term pushes δ larger
-   Larger δ values:
-      - Increase L2 (proximity term)
-      - May increase L1 (sparsity term)
-      - Make AE error larger (plausibility)
-   Result: Trade-off between robustness and other objectives
-
-Source material: PHASE_2_PLAN.md section 2, your implementation
-
----
-
-4.5: Progressive Drift Weight Tuning (approximately 2 pages)
-
-4.5.1: Why Test Multiple Weights?
-
-Unknown optimal value:
-   Different datasets have different optimal λ_drift
-   Different applications have different priorities
-   No theoretical way to determine best value
-   
-Solution: Empirical tuning
-   Test multiple values
-   Measure all metrics
-   Analyze trade-offs
-   Choose based on priorities
-
-Dependencies:
-   λ_drift optimal value depends on:
-      - Dataset characteristics
-      - Model ensemble quality
-      - Application requirements
-      - Acceptable proximity cost
-
----
-
-4.5.2: The Tuning Strategy
-
-YOUR PROGRESSIVE TUNING APPROACH:
-
-Step 1: Select candidate values
-   Weights to test: [0.0, 0.5, 1.0, 2.0, 5.0]
-   Selection strategy: Exponential progression
-   Coverage: From no drift to extreme drift
-
-Step 2: For each weight value
-   Train CEM from scratch
-   Use full 2500 iterations
-   Post-processing with greedy pruning
-   Find best solution for this weight
-
-Step 3: Measure all metrics
-   For each solution, compute:
-      - Proximity (L2 distance)
-      - Sparsity (# features changed)
-      - Plausibility (AE reconstruction error)
-      - Validity (prediction flips? yes/no)
-      - Drift robustness (% ensemble agreement)
-      - Boundary distance (margin from decision)
-
-Step 4: Plot trade-offs
-   Create table of results
-   Visualize proximity vs robustness
-   Identify Pareto frontier (non-dominated solutions)
-
-Step 5: Analyze and choose
-   Look for inflection points
-   Where does robustness improvement plateau?
-   Where does proximity cost become excessive?
-   Select "sweet spot" on Pareto frontier
-
----
-
-4.5.3: Expected Trade-offs
-
-Prediction: How weights should affect metrics
-
-   λ_drift = 0.0 (Baseline)
-      Proximity: Smallest (best)
-      Sparsity: Fewest features (best)
-      Robustness: Variable (may be low)
-      Reason: No drift consideration
-   
-   λ_drift = 0.5 (Weak)
-      Proximity: Slightly larger
-      Sparsity: Slightly more features
-      Robustness: Moderate improvement
-      Reason: Weak drift penalty nudges slightly
-   
-   λ_drift = 1.0 (Moderate)
-      Proximity: Noticeably larger
-      Sparsity: Noticeably more features
-      Robustness: Significant improvement
-      Reason: Substantial drift consideration
-      Assessment: Often OPTIMAL trade-off
-   
-   λ_drift = 2.0 (Strong)
-      Proximity: Much larger
-      Sparsity: Many more features
-      Robustness: Very strong
-      Reason: Heavy drift penalty
-      Assessment: Diminishing robustness returns
-   
-   λ_drift = 5.0 (Very strong)
-      Proximity: Large
-      Sparsity: Very many features
-      Robustness: Extreme robustness
-      Reason: Maximal drift consideration
-      Assessment: Cost may outweigh benefit
-
----
-
-4.5.4: Why Trade-offs Happen
-
-Physical constraint:
-   Far from decision boundary = large change
-   Large change violates proximity/sparsity
-   Can't have both: maximum robustness AND minimal changes
-
-Optimization principle:
-   Multiple competing objectives
-   Optimizer finds compromise
-   Different λ_drift → different compromise points
-   Pareto frontier: Non-dominated solutions
-
-Practical implication:
-   Application determines choice:
-      High-stakes (healthcare): More robustness
-      Speed-critical: More proximity/sparsity
-      Balanced: Sweet spot
-
----
-
-4.5.5: Identifying the Optimal Region
-
-After testing all weights:
-
-Look for the "knee" in trade-off curve:
-   Where robustness improvement starts to plateau
-   Before proximity cost becomes excessive
-   Often around λ_drift = 1.0-2.0
-
-Recommended selection process:
-   1. Plot proximity vs robustness
-   2. Look for elbow/knee point
-   3. That's usually the sweet spot
-   4. Verify no terrible degradation in other metrics
-   5. Choose that value for deployment
-
-Sweet spot characteristics:
-   Robustness improved meaningfully (e.g., +30%)
-   Proximity cost reasonable (e.g., +10-15%)
-   Sparsity not too degraded
-   Still interpretable solutions
-
-Source material: PHASE_2_PLAN.md section 2.5, PHASE_2_RESULTS.md
-
----
-
-4.6: Implementation - Putting It Together (approximately 1.5 pages)
-
-4.6.1: Modified Optimization Loop
-
-What changed vs Phase 1:
-
-PSEUDOCODE COMPARISON:
-
-Phase 1 (Baseline):
-1. Initialize δ = 0
-2. Loop 2500 times:
-   a. Compute f_κ (validity)
-   b. Compute L1 (sparsity)
-   c. Compute L2 (proximity)
-   d. Compute AE_error (plausibility)
-   e. Combine: L = c·f_κ + β·L1 + L2 + γ·AE_error
-   f. Backprop and update δ
-3. Return best δ
-
-Phase 2 (Drift-Robust):
-1. Initialize δ = 0
-2. Loop 2500 times:
-   a. Compute f_κ (validity)
-   b. Compute L1 (sparsity)
-   c. Compute L2 (proximity)
-   d. Compute AE_error (plausibility)
-   e. [NEW] Compute drift_penalty:
-      - For each of 10 ensemble models:
-         * Get probabilities
-         * Compute margin
-      - Average all margins
-      - Return -mean_margin
-   f. [MODIFIED] Combine: L = c·f_κ + β·L1 + L2 + γ·AE_error + λ_drift·drift_penalty
-   g. Backprop and update δ
-3. Return best δ
-
----
-
-4.6.2: Computational Cost Analysis
-
-Performance comparison:
-
-   Phase 1:
-      Forward passes per iteration: 1 (main classifier)
-      Backward passes per iteration: 1
-      Total computations: Minimal
-      Training time: ~30 seconds (2500 iterations)
-   
-   Phase 2:
-      Forward passes per iteration: 1 + 10 = 11
-         (Main classifier once, each ensemble model once)
-      Backward passes per iteration: 1 (still only optimize δ)
-      Total computations: ~10x forward passes
-      Training time: ~300 seconds (10x overhead)
-   
-   Parallelization potential:
-      10 ensemble models: Can run in parallel
-      Could reduce to ~3x overhead with GPU
-      Current implementation: Sequential (simpler)
-
-Practical implications:
-   Single instance: ~5-10 minutes for tuning (10 weights × 30 sec each)
-   Batch processing: More efficient (amortize ensemble cost)
-   Production: Can pre-compute ensemble once, reuse for many instances
-
-Mitigation strategy:
-   For naturally robust instances: Zero additional cost
-      (Optimizer doesn't move δ, drift term has no effect)
-   For fragile instances: Full 10x cost, but benefits justify it
-   Hybrid approach: Use Phase 1 for speed, Phase 2 for critical decisions
-
----
-
-4.6.3: Key Implementation Components
-
-Ensemble generation function:
-   Input: Training data, ensemble size, strategy
-   Output: List of 10 trained models
-   Implementation: Seen in Section 4.2
-   Called: Once before main optimization
-
-Drift penalty computation function:
-   Input: Counterfactual x_cf, ensemble models
-   Output: Scalar penalty value
-   Computation: Get margins from all models, average, negate
-   Called: Every optimization iteration (2500 times)
-
-Progressive tuning loop:
-   Input: Instance x0, target class t0, λ values [0.0, 0.5, 1.0, 2.0, 5.0]
-   Process: For each λ, run full optimization
-   Output: Table of results for all λ values
-   Called: Once per instance
-
-Evaluation function:
-   Input: Original x0, perturbation δ, models
-   Output: Dictionary with 6 metrics
-   Computation: Proximity, sparsity, plausibility, validity, robustness, boundary_distance
-   Called: After each optimization
-
-Source material: cem_prototype_phase2.py, your implementation
-
----
-
-4.7: Comparison - Phase 1 vs Phase 2 (approximately 1 page)
-
-COMPARISON OVERVIEW:
-
-Feature                         Phase 1 Baseline    Phase 2 Drift-Robust
-Ensemble used?                  No (single model)   Yes (10 models)
-Robustness term?                No                  Yes (boundary distance)
-Model drift consideration?      No                  Yes (explicit penalty)
-Hyperparameter λ_drift         N/A                 User-selected [0.0-5.0]
-Computational cost              1× (baseline)       ~10× (forward passes)
-Typical use case               Single-use          Production systems
-Robustness guarantee?          None                Partial (ensemble-based)
-Speed                          Very fast           10× slower
-Interpretability               Yes                 Yes
-Regulatory compliance          Partial             Better
-
----
-
-WHEN TO USE PHASE 1 (Baseline CEM):
-
-Use Phase 1 when:
-   Speed is critical (sub-second response needed)
-   Single explanation (won't be used after model retraining)
-   Computational budget is limited
-   Model is stable (rarely retrained)
-   Early exploration phase (quick prototyping)
-
-Advantages:
-   Fast (30 seconds)
-   Simple (no ensemble needed)
-   Direct optimization
-
-Disadvantages:
-   No drift consideration
-   Explanations may become invalid after retraining
-   No robustness guarantee
-
----
-
-WHEN TO USE PHASE 2 (Drift-Robust CEM):
-
-Use Phase 2 when:
-   Compliance is required (GDPR, AI Act)
-   Explanations are long-lived (used for years)
-   Model is regularly retrained
-   User trust is critical
-   Recommendation is high-stakes (loan, medical)
-   Regulatory audit possible
-
-Advantages:
-   Drift-aware validation
-   More stable explanations
-   Robustness guarantee (ensemble-based)
-   Better for production
-
-Disadvantages:
-   10× slower
-   Requires ensemble training
-   More complex
-
----
-
-TRADE-OFF ANALYSIS:
-
-Proximity-Robustness Trade-off:
-   Phase 1: Optimized for smallest change
-   Phase 2: Balances change size with robustness
-   Decision: Choose based on use case
-
-Cost-Benefit Trade-off:
-   10× computational cost
-   But: Explanation remains valid after retraining
-   ROI: High for long-lived explanations
-
-Phase 1 + Phase 2 Strategy:
-   Use Phase 1 for quick exploration
-   Use Phase 2 for final recommendations
-   Hybrid approach: Best of both worlds
-
-Source material: Your understanding, PHASE_2_RESULTS.md
-
----
-
-4.8: Summary - Phase 2 Design (approximately 0.5 pages)
-
-Phase 2 Accomplishments:
-
-✓ Identified drift problem clearly
-   Explanations vulnerable to model retraining
-   Real-world problem with regulatory implications
-
-✓ Designed ensemble-based solution
-   10-model ensemble represents future states
-   Combined strategies (seeds + folds)
-   Approved by professor (real data, not synthetic)
-
-✓ Implemented drift-robustness term
-   Boundary distance metric
-   Modular, independent weight
-   Flexible for different robustness priorities
-
-✓ Created progressive tuning framework
-   Test multiple weights empirically
-   Identify optimal trade-off region
-   Data-driven hyperparameter selection
-
-✓ Ready for experimental validation
-   Implementation complete
-   Infrastructure in place
-   Ready for results chapter
-
-Next step:
-"With Phase 2 implementation complete, we now present experimental results showing the effectiveness and trade-offs of drift-robust CEM."
+4.6: Extending the Loss Function (under discussion, nothing implemented)
+
+Current objective (Phase 1, 3.3):
+   L(delta) = c * f_kappa(M_t; x+delta) + beta * L1 + L2 + gamma * AE_error
+   where M_t is the model of the current time step.
+
+Options considered so far (to be decided with the supervisor):
+   - Option 1, ensemble validity term: add
+       lambda_drift * (1/K) * sum over k of f_kappa(M_k; x+delta)
+     where M_1..M_K are K "plausible next models" built ONLY from data
+     available at step t (e.g. retrained on bootstrap resamples of chunks
+     1..t). Same form as the existing validity term, differentiable, and
+     lambda_drift = 0 gives back vanilla CEM.
+   - Option 2, worst-case version of option 1: use the largest f_kappa over
+     the K models instead of the mean (the counterfactual must hold for
+     the least favourable model).
+   - Option 3, margin only: no ensemble, require a larger kappa (in logit
+     units) so the counterfactual lands further past the boundary. Closest
+     to the "sensitivity" notion; useful as a simple comparison method.
+
+Rules any option must follow:
+   - The search at step t must never use chunks t+1..7 or the later
+     models: those are the held-out "real future" used only for
+     evaluation.
+   - The drift term must stay inside the autograd graph (no .item(),
+     torch.no_grad() or numpy), otherwise it has no effect on delta (the
+     mistake of the first, deleted Phase 2 prototype).
 
 [End of Chapter 4]
 
