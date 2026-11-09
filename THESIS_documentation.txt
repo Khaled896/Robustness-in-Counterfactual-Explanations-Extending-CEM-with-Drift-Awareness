@@ -2311,14 +2311,13 @@ how the CEM objective is extended to account for it.
 
 Columns of drift_time_steps_overview.csv (all "test" numbers are on the
 fold's unchanged test rows):
-   - chunk_size, chunk_malignant_share: size and malignant share of the
-     newest chunk (chunk t)
+   - chunk_malignant_share: malignant share of the newest chunk (chunk t)
    - rows_seen, seen_malignant_share: all training rows so far (chunks 1..t)
    - test_accuracy, test_malignant_recall, test_benign_recall
-   - test_mean_p_malignant: average predicted probability of malignant
    - test_predicted_malignant_share: share of test rows predicted malignant
    - test_preds_changed_vs_prev: share of test rows whose predicted class
      differs from the previous step's model (blank at step 1)
+   
 
 ---
 
@@ -2328,24 +2327,24 @@ Mean over the 5 folds (chunk_mal = newest chunk, seen_mal = all data so
 far, changed = test predictions changed vs the previous step):
 
    Scenario A_no_drift (control)
-   step  rows  chunk_mal  seen_mal  acc    mal_rec  ben_rec  mean_p_mal  pred_mal  changed
-   1      65   0.371      0.371     0.960  0.920    0.983    0.360       0.353     -
-   2     130   0.369      0.370     0.963  0.929    0.983    0.362       0.357     0.021
-   3     195   0.369      0.370     0.970  0.934    0.992    0.362       0.353     0.011
-   4     260   0.369      0.370     0.968  0.943    0.983    0.366       0.362     0.009
-   5     325   0.369      0.370     0.967  0.939    0.983    0.369       0.360     0.009
-   6     390   0.378      0.371     0.972  0.953    0.983    0.368       0.366     0.009
-   7     455   0.382      0.373     0.977  0.957    0.989    0.367       0.364     0.009
+   step  rows  chunk_mal  seen_mal  acc    mal_rec  ben_rec  pred_mal  changed
+   1      65   0.371      0.371     0.960  0.920    0.983    0.353     -
+   2     130   0.369      0.370     0.963  0.929    0.983    0.357     0.021
+   3     195   0.369      0.370     0.970  0.934    0.992    0.353     0.011
+   4     260   0.369      0.370     0.968  0.943    0.983    0.362     0.009
+   5     325   0.369      0.370     0.967  0.939    0.983    0.360     0.009
+   6     390   0.378      0.371     0.972  0.953    0.983    0.366     0.009
+   7     455   0.382      0.373     0.977  0.957    0.989    0.364     0.009
 
    Scenario B_label_drift
-   step  rows  chunk_mal  seen_mal  acc    mal_rec  ben_rec  mean_p_mal  pred_mal  changed
-   1      65   0.153      0.153     0.940  0.853    0.992    0.324       0.323     -
-   2     130   0.225      0.189     0.947  0.883    0.986    0.342       0.337     0.042
-   3     195   0.292      0.223     0.968  0.943    0.983    0.360       0.362     0.032
-   4     260   0.369      0.260     0.965  0.939    0.980    0.363       0.362     0.011
-   5     325   0.446      0.297     0.963  0.939    0.978    0.363       0.364     0.009
-   6     390   0.523      0.335     0.970  0.953    0.980    0.369       0.367     0.011
-   7     455   0.600      0.373     0.968  0.953    0.978    0.369       0.369     0.002
+   step  rows  chunk_mal  seen_mal  acc    mal_rec  ben_rec  pred_mal  changed
+   1      65   0.153      0.153     0.940  0.853    0.992    0.323     -
+   2     130   0.225      0.189     0.947  0.883    0.986    0.337     0.042
+   3     195   0.292      0.223     0.968  0.943    0.983    0.362     0.032
+   4     260   0.369      0.260     0.965  0.939    0.980    0.362     0.011
+   5     325   0.446      0.297     0.963  0.939    0.978    0.364     0.009
+   6     390   0.523      0.335     0.970  0.953    0.980    0.367     0.011
+   7     455   0.600      0.373     0.968  0.953    0.978    0.369     0.002
 
    (rows = 65.2 on average; fold 5 has one row more. Per-fold tables are
    in the console output and in the CSV.)

@@ -113,14 +113,12 @@ def describe_time_steps(fold_no, scenario, chunks, models, X_test, y_test, y):
             "fold": fold_no,
             "scenario": scenario,
             "step": t,
-            "chunk_size": len(chunk),
             "chunk_malignant_share": float(np.mean(y[chunk] == MALIGNANT)),
             "rows_seen": n_seen,
             "seen_malignant_share": mal_seen / n_seen,
             "test_accuracy": accuracy_score(y_test, preds),
             "test_malignant_recall": recall_score(y_test, preds, pos_label=MALIGNANT),
             "test_benign_recall": recall_score(y_test, preds, pos_label=1 - MALIGNANT),
-            "test_mean_p_malignant": float(probs[:, MALIGNANT].mean()),
             "test_predicted_malignant_share": float(np.mean(preds == MALIGNANT)),
             "test_preds_changed_vs_prev": (
                 np.nan if prev_preds is None else float(np.mean(preds != prev_preds))
@@ -148,7 +146,7 @@ if __name__ == "__main__":
     df = pd.DataFrame.from_records(records)
     pd.set_option("display.width", 250)
     shown = ["step", "rows_seen", "chunk_malignant_share", "seen_malignant_share", "test_accuracy",
-             "test_malignant_recall", "test_benign_recall", "test_mean_p_malignant",
+             "test_malignant_recall", "test_benign_recall",
              "test_predicted_malignant_share", "test_preds_changed_vs_prev"]
     for (fold_no, scenario), part in df.groupby(["fold", "scenario"]):
         print(f"\nFOLD {fold_no}, scenario {scenario}")
