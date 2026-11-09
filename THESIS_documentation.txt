@@ -2123,15 +2123,25 @@ What was implemented:
    - Nothing new is computed: the file holds exactly the numbers already
      printed in the console.
 
-File layout (7 rows x 8 columns):
+File layout (7 rows x 10 columns):
    - Rows: fold 1-5, then "mean", then "std" (sample std, as in 3.9.11).
-   - Columns: fold, n_test, accuracy, malignant_recall,
+   - Columns: scenario, fold, n_test, n_found, accuracy, malignant_recall,
      search_success_rate, mean_proximity_l2, mean_sparsity,
      mean_plausibility.
-   - Values written with 5 decimals.
-   - n_test is blank in the mean and std rows (a mean of test-set sizes
-     has no meaning). Blank, never 0, same convention as the per-fold
-     files (3.9.6).
+   - These 10 columns are also the first 10 columns of
+     cv_overview_phase2_drift.csv, in the same order and format (4.5.6), so
+     the two files can be compared column by column.
+   - scenario: the name of the run, here "phase1_baseline".
+   - n_found: number of test rows with a counterfactual in that fold: 35,
+     32, 42, 32, 39 (180 in total). n_found / n_test = search_success_rate.
+   - Values written with 5 decimals; n_test and n_found are whole numbers.
+   - n_test and n_found are blank in the mean and std rows. Blank, never 0,
+     same convention as the per-fold files (3.9.6).
+   - The new layout was added without re-running Phase 1: n_found was
+     counted from counterfactual_results_fold1-5.csv, and every number
+     that was already in the file stayed the same.
+   - In the code, save_cv_overview() in cem_prototype.py writes these
+     columns, so a future run produces the same layout.
    - Distance-style columns are averages over successful searches only
      (3.9.4).
 
@@ -2380,13 +2390,241 @@ What the numbers say (bullets to put in your own words):
 
 ---
 
-4.5: Next Step (planned, not yet done)
+4.5: Do Counterfactuals Stay Valid After Retraining? (Vanilla CEM, Scenarios A and B)
 
-   - Run vanilla CEM (Phase 1 loss, unchanged) on the time-step models:
-     create counterfactuals with the model of an early step and check how
-     many are still valid for the models of the later steps, in A and in
-     B. This gives the "before" drift-robustness number that the extended
-     loss (4.6) is compared against.
+4.5.1: What was done, step by step (drift_cf_experiment.py)
+   - CEM itself was NOT changed: the Phase 1 loss, all hyperparameters
+     (3.4.3, kappa = 0) and find_counterfactual() in cem_prototype.py are
+     used as they are.
+   - The steps below are done for each of the 5 folds and both scenarios:
+       1. Build the 7 chunks, the scaler (fitted on chunk 1) and the 7
+          classifiers M_1..M_7 exactly as in drift_simulation.py (4.2, 4.3).
+       2. Train an autoencoder on chunk 1 (same architecture and settings
+          as in Phase 1, seed 0). Only chunk 1 exists at step 1.
+       3. For every test row of the fold: t0 = M_1's own prediction, then
+          run the CEM search with M_1 and this autoencoder (both directions
+          are searched, as in Phase 1). No later chunk or later model is
+          used in the search.
+       4. For every counterfactual found: ask M_2..M_7 for their prediction
+          at the counterfactual. It is still valid on a model if that model
+          does not predict t0.
+   - Why step 1: it has the most later models to check against (6). It also
+     matches the real situation: advice is given once and should still hold
+     after later retrainings.
+   - The 10 runs (2 scenarios x 5 folds) are independent, so they run in
+     parallel processes. Each sets its own seeds, so this does not change
+     the results.
+   - Outputs: drift_cf_results.csv, 1138 rows (2 scenarios x 569 test rows)
+     x 17 columns; and cv_overview_phase2_drift.csv, the summary per fold
+     (4.5.6).
+
+4.5.2: What the columns and metrics mean
+   - scenario, fold, instance_idx (row position inside that fold's test
+     set), true_label, predicted_class (= t0, M_1's prediction), found,
+     new_predicted_class.
+   - proximity_l2, sparsity_n_features, plausibility_ae_mse: same
+     definitions as in Phase 1 (3.9.6, 3.9.8), computed with M_1's scaler
+     and the chunk-1 autoencoder.
+   - valid_step2 ... valid_step7: 1 if the counterfactual is still valid on
+     that model, 0 if not.
+   - future_validity: share of the 6 later models on which it is still
+     valid (1.0 = all of them, 0.0 = none). Higher = more robust.
+   - Failed searches are blank, never 0 (3.9.4). All averages below are
+     over found counterfactuals only.
+   - share_valid_all_future (tables only): share of found counterfactuals
+     that are valid on all 6 later models.
+
+4.5.3: Results
+
+Per fold (L2 = proximity, standardized; all_future = share_valid_all_future):
+
+   Scenario A_no_drift (control)
+   fold  n_test  found  success  L2     sparsity  plausib.  future_valid  all_future
+   1     114     31     0.272    0.779  11.7      0.366     0.317         0.194
+   2     114     22     0.193    0.880  10.0      0.183     0.364         0.273
+   3     114     35     0.307    0.968  10.8      0.185     0.352         0.143
+   4     114     30     0.263    0.986  12.0      0.320     0.378         0.233
+   5     113     27     0.239    0.938  12.5      0.296     0.420         0.259
+   mean                 0.255    0.910  11.4      0.270     0.366         0.220
+   std                  0.042    0.084  1.0       0.083     0.037         0.053
+
+   Scenario B_label_drift
+   fold  n_test  found  success  L2     sparsity  plausib.  future_valid  all_future
+   1     114     35     0.307    1.221  12.0      0.340     0.476         0.371
+   2     114     37     0.325    1.295  13.2      0.402     0.428         0.162
+   3     114     44     0.386    1.128  10.1      0.268     0.322         0.091
+   4     114     35     0.307    1.121  12.4      0.580     0.524         0.286
+   5     113     45     0.398    1.333  12.5      0.305     0.415         0.267
+   mean                 0.345    1.219  12.0      0.379     0.433         0.235
+   std                  0.044    0.096  1.1       0.123     0.075         0.110
+
+Validity on each later model (share of found counterfactuals, mean over
+the 5 folds, std in brackets):
+
+   scenario  step 2        step 3        step 4        step 5        step 6        step 7
+   A         0.427 (0.069) 0.407 (0.053) 0.364 (0.062) 0.316 (0.038) 0.356 (0.053) 0.328 (0.045)
+   B         0.487 (0.083) 0.466 (0.123) 0.442 (0.110) 0.434 (0.063) 0.382 (0.064) 0.387 (0.077)
+
+By direction of the flip (pooled over the 5 folds, so no std):
+
+   scenario  direction             found  future_valid  valid at step 7
+   A         malignant -> benign   58     0.319         0.276
+   A         benign -> malignant   87     0.395         0.356
+   B         malignant -> benign   76     0.217         0.132
+   B         benign -> malignant   120    0.560         0.542
+
+4.5.4: What the numbers say (bullets to put in your own words)
+   - Counterfactuals are fragile even without drift.
+       * In the control A, a counterfactual is on average still valid on
+         only 36.6% of the later models.
+       * Only 22.0% stay valid on all 6 later models.
+       * So retraining alone, on data from the same distribution, already
+         breaks most counterfactuals.
+   - Most of the damage happens at the first retraining.
+       * In A only 42.7% are still valid at step 2. After that validity
+         falls slowly to 32.8% at step 7.
+       * In B it goes from 48.7% at step 2 to 38.7% at step 7.
+       * Possible reasons (hypotheses, not tested): with kappa = 0 the
+         counterfactuals sit right on M_1's decision boundary (3.4.3), so
+         any boundary move can undo them; and M_1 is trained on only 65
+         rows, so doubling the data at step 2 changes the model a lot.
+   - Overall, B is not worse than A.
+       * Mean future validity is 0.433 in B and 0.366 in A.
+       * The difference (0.067) is smaller than B's fold-to-fold std
+         (0.075), so it is within normal variation (rough guide, 3.9.12).
+         Do not write that drift makes counterfactuals more robust.
+   - The main finding: label drift has a direction, and the overall average
+     hides it.
+       * malignant -> benign counterfactuals break more often under drift:
+         future validity 0.217 in B against 0.319 in A; at step 7 only
+         13.2% are still valid, against 27.6% in A.
+       * benign -> malignant counterfactuals survive more often under
+         drift: 0.560 in B against 0.395 in A; at step 7, 54.2% against
+         35.6%.
+       * Likely explanation (consistent with 4.4, not tested separately):
+         in B the later models see more malignant cases and lean more
+         towards malignant than M_1 did (share of test rows predicted
+         malignant 0.323 at step 1, 0.369 at step 7). This helps a
+         counterfactual that needs "malignant" and hurts one that needs
+         "benign".
+       * Most of B's counterfactuals (120 of 196) go benign -> malignant,
+         which lifts B's overall average.
+   - In real-use terms: if the data shifts towards one class, advice that
+     moves a case away from that class is the advice most likely to stop
+     working.
+   - Quality of the counterfactuals at step 1:
+       * Search success: 25.5% (A) and 34.5% (B). As in Phase 1, most
+         searches fail within n_iter.
+       * Sparsity: about 11-12 of 30 features change in both scenarios.
+       * L2 is larger in B (1.219) than in A (0.910), and plausibility
+         error too (0.379 against 0.270). See the first caveat below before
+         interpreting these two differences.
+   - What this result is used for: these are the "before" robustness
+     numbers. Any later change to the loss (4.6) has to be compared with
+     future validity 0.366 (A) and 0.433 (B), on the same models and test
+     rows.
+
+4.5.5: Caveats to state in the thesis
+   - A and B use different scalers and autoencoders, because each is fitted
+     on that scenario's own chunk 1 (4.2.8), and B's chunk 1 is about 85%
+     benign. L2 and plausibility are measured in those different units, so
+     the A-versus-B differences in these two columns are not clean
+     comparisons. Validity is not affected by this: it only asks which
+     class a model predicts.
+   - A and B also explain different M_1 models, so the test rows with a
+     counterfactual are not the same in both scenarios.
+   - Future validity describes only the 25-35% of test rows where the
+     search succeeded, which may be the easier cases.
+   - Each fold has only 22-45 counterfactuals, so one counterfactual moves
+     a fold's share by about 2-5 percentage points. Small differences
+     between steps (e.g. A at steps 5 and 6) are noise.
+   - The same limits on the std apply as in 3.9.11: one seed per fold, and
+     the folds overlap heavily.
+   - These numbers are NOT directly comparable with
+     cv_overview_phase1_baseline.csv: Phase 1 explains a classifier trained
+     on 455 balanced rows, while here M_1 is trained on 65 unbalanced rows,
+     with an autoencoder trained on 65 rows.
+   - Not checked: whether a test row's own prediction changes under the
+     later models. If it does, a counterfactual can count as "valid" on
+     that model for a reason unrelated to the suggested change.
+
+4.5.6: Overview File for Comparison with Phase 1
+
+cv_overview_phase2_drift.csv:
+   - 14 rows x 18 columns: for each of the 2 scenarios, fold 1-5, then
+     "mean", then "std" (sample std).
+   - The first 10 columns are the same, in the same order and format, as
+     in cv_overview_phase1_baseline.csv (3.9.12), so the two files can be
+     compared column by column.
+   - scenario tells the runs apart: A_no_drift, B_label_drift.
+   - accuracy and malignant_recall belong to M_1, the model being explained
+     (equal to step 1 of drift_time_steps_overview.csv in every fold;
+     checked).
+   - n_found, search success, L2, sparsity and plausibility are computed
+     as in Phase 1, for the counterfactuals created at step 1.
+   - pct_valid_step2 ... pct_valid_step7 (6 columns): of the
+     counterfactuals found in that fold, the percentage still valid on the
+     model of that step (0-100, higher = more robust). The mean and std
+     rows are the mean and sample std of these percentages over the 5
+     folds.
+   - avg_n_still_valid and avg_n_invalid: filled in the mean and std rows
+     only (blank in the fold rows). For each fold, the number of
+     counterfactuals still valid is counted on each of the 6 later models
+     and averaged over those 6 models; avg_n_invalid is n_found minus that
+     number. The mean and std rows give the mean and sample std of these
+     per-fold numbers over the 5 folds.
+   - An earlier version of this file had the columns mean_future_validity
+     and share_valid_all_future instead. They were replaced by the
+     per-step columns above (user decision) and also removed from the
+     Phase 1 file. drift_cf_results.csv still has future_validity per test
+     row, and the tables in 4.5.3 are unchanged.
+   - The per-step columns were added without re-running the experiment:
+     they come from the 0/1 values valid_step2 ... valid_step7 in
+     drift_cf_results.csv, so they are exact.
+   - Written by the same function as the Phase 1 file
+     (save_cv_overview() in cem_prototype.py).
+   - CEM was not changed for this. Re-running the experiment to write this
+     file gave a byte-identical drift_cf_results.csv (the run is
+     deterministic).
+
+The three runs side by side (mean over the 5 folds; found = total over the
+5 folds; blank = does not apply):
+
+   run              found  accuracy  mal_recall  success  L2     sparsity  plausib.
+   phase1_baseline  180    0.975     0.957       0.316    0.985  13.6      0.204
+   A_no_drift       145    0.960     0.920       0.255    0.910  11.4      0.270
+   B_label_drift    196    0.940     0.853       0.345    1.219  12.0      0.379
+
+Still valid on each later model, in percent (mean over the 5 folds, std in
+brackets), and the average number of counterfactuals per fold still valid
+and invalid (averaged over the 6 later models):
+
+   scenario  step 2      step 3       step 4       step 5      step 6      step 7      still valid  invalid
+   A         42.7 (6.9)  40.7 (5.3)   36.4 (6.2)   31.6 (3.8)  35.6 (5.3)  32.8 (4.5)  10.6 (1.7)   18.4 (3.6)
+   B         48.7 (8.3)  46.6 (12.3)  44.2 (11.0)  43.4 (6.3)  38.2 (6.4)  38.7 (7.7)  16.7 (1.9)   22.5 (5.5)
+
+   (Per fold, on average, A finds 29.0 counterfactuals and B 39.2, so still
+   valid + invalid adds up to those numbers.)
+
+What the comparison says (bullets to put in your own words):
+   - Accuracy and malignant recall are lower than in Phase 1, as expected:
+     M_1 is trained on 65 unbalanced rows, Phase 1 on 455 balanced rows.
+     The drop is largest in B, where chunk 1 has few malignant cases.
+   - Vanilla CEM behaves in a similar range on the small step-1 model as in
+     Phase 1: L2 0.91-1.22 against 0.985, sparsity 11-12 against 13.6,
+     search success 26-35% against 32%.
+   - Plausibility error is higher than in Phase 1 (0.27-0.38 against
+     0.204). A likely reason (not tested) is the weaker autoencoder, which
+     is trained on only 65 rows.
+   - The percentage still valid exists only for the drift runs, because
+     only they have later models to check against.
+   - On an average fold in A about 11 of 29 counterfactuals stay valid and
+     18 become invalid; in B about 17 of 39 stay valid and 22 become
+     invalid. B has more of both only because more searches succeeded in
+     B, so compare A and B by the percentages, not by these counts.
+   - Read this as a description of how the setups differ, NOT as a clean
+     before/after: the classifier, the autoencoder and the scaler all
+     differ from Phase 1 (4.5.5).
 
 ---
 

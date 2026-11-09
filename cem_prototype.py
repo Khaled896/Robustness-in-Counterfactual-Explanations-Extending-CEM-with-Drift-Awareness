@@ -619,6 +619,7 @@ def run_fold(fold_no, n_folds, X, y, train_idx, test_idx, feature_names, class_n
     return {
         "fold": fold_no,
         "n_test": len(test_idx),
+        "n_found": len(found_df),
         "accuracy": clf_metrics["accuracy"],
         "malignant_recall": clf_metrics["recall"][0],
         "search_success_rate": len(found_df) / len(summary_df),
@@ -626,6 +627,38 @@ def run_fold(fold_no, n_folds, X, y, train_idx, test_idx, feature_names, class_n
         "mean_sparsity": found_df["sparsity_n_features"].mean(),
         "mean_plausibility": found_df["plausibility_ae_mse"].mean(),
     }
+
+
+# The columns shared by every cross-validation overview file, so Phase 1 and
+# the drift runs can be compared column by column.
+OVERVIEW_COLUMNS = [
+    "scenario", "fold", "n_test", "n_found", "accuracy", "malignant_recall",
+    "search_success_rate", "mean_proximity_l2", "mean_sparsity", "mean_plausibility",
+]
+OVERVIEW_COUNT_COLUMNS = ["n_test", "n_found"]
+
+
+def save_cv_overview(per_fold, out_path, summary_only=()):
+    """Write one row per (scenario, fold), followed by a mean and a sample-std
+    row per scenario. Columns beyond OVERVIEW_COLUMNS are added after them.
+    Blank, never 0, for what does not apply: the counts in the mean and std
+    rows, and the `summary_only` columns in the per-fold rows. Returns the
+    written table."""
+    columns = OVERVIEW_COLUMNS + [c for c in per_fold.columns if c not in OVERVIEW_COLUMNS]
+    metric_cols = [c for c in per_fold.columns
+                   if c not in ("scenario", "fold", *OVERVIEW_COUNT_COLUMNS)]
+    blocks = []
+    for scenario, part in per_fold.groupby("scenario", sort=False):
+        summary = part[metric_cols].agg(["mean", "std"])
+        blocks += [
+            part.drop(columns=list(summary_only)),
+            summary.rename_axis("fold").reset_index().assign(scenario=scenario),
+        ]
+    table = pd.concat(blocks, ignore_index=True).reindex(columns=columns)
+    for col in OVERVIEW_COUNT_COLUMNS:  # NaN forces float; Int64 keeps 114 instead of 114.00000
+        table[col] = table[col].astype("Int64")
+    table.to_csv(out_path, index=False, float_format="%.5f")
+    return table
 
 
 def print_cv_overview(fold_stats):
@@ -645,16 +678,12 @@ def print_cv_overview(fold_stats):
     print("=" * 50)
     print(df.to_string(float_format=fmt))
     print("-" * 70)
-    summary = df.drop(columns="n_test").agg(["mean", "std"])
+    summary = df.drop(columns=OVERVIEW_COUNT_COLUMNS).agg(["mean", "std"])
     print(summary.to_string(float_format=fmt))
 
-    # n_test has no meaningful mean/std, so those two rows are left blank
-    # there (never 0), same convention as the per-fold CSVs.
-    combined = pd.concat([df, summary.reindex(columns=df.columns)])
-    combined.index.name = "fold"
     out_path = f"cv_overview_{RUN_LABEL}.csv"
-    combined.to_csv(out_path, float_format="%.5f")
-    print(f"\nSaved: {out_path} ({len(combined)} rows) -- to compare before/after "
+    table = save_cv_overview(pd.DataFrame(fold_stats).assign(scenario=RUN_LABEL), out_path)
+    print(f"\nSaved: {out_path} ({len(table)} rows) -- to compare before/after "
           f"a method change, run again with a different RUN_LABEL and diff the two files.")
 
 
