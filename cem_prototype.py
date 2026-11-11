@@ -687,7 +687,8 @@ def print_cv_overview(fold_stats):
     print(summary.to_string(float_format=fmt))
 
     out_path = f"cv_overview_{RUN_LABEL}.csv"
-    table = save_cv_overview(pd.DataFrame(fold_stats).assign(scenario=RUN_LABEL), out_path)
+    table = save_cv_overview(pd.DataFrame(fold_stats).assign(scenario=RUN_LABEL), out_path,
+                             summarized_counts=["n_found"])
     print(f"\nSaved: {out_path} ({len(table)} rows) -- to compare before/after "
           f"a method change, run again with a different RUN_LABEL and diff the two files.")
 

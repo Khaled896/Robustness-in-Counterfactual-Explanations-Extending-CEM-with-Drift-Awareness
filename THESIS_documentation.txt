@@ -2135,8 +2135,14 @@ File layout (7 rows x 10 columns):
    - n_found: number of test rows with a counterfactual in that fold: 35,
      32, 42, 32, 39 (180 in total). n_found / n_test = search_success_rate.
    - Values written with 5 decimals; n_test and n_found are whole numbers.
-   - n_test and n_found are blank in the mean and std rows. Blank, never 0,
-     same convention as the per-fold files (3.9.6).
+   - n_test is blank in the mean and std rows (a mean of test-set sizes
+     has no meaning). Blank, never 0, same convention as the per-fold files
+     (3.9.6).
+   - n_found holds its mean and sample std over the 5 folds in the mean and
+     std rows: 36.0 and 4.4 (written with 5 decimals; the fold rows stay
+     whole numbers). Added later, the same way as in
+     cv_overview_phase2_drift.csv (user decision); at first these two cells
+     were blank.
    - The new layout was added without re-running Phase 1: n_found was
      counted from counterfactual_results_fold1-5.csv, and every number
      that was already in the file stayed the same.
@@ -2579,7 +2585,7 @@ cv_overview_phase2_drift.csv:
    - n_found: in this file the mean and std rows also hold the mean and
      sample std of n_found over the 5 folds (29.0 / 4.8 in A, 39.2 / 4.9 in
      B), written with 5 decimals; the fold rows stay whole numbers. The
-     Phase 1 file leaves these two cells blank. (A first version used a
+     Phase 1 file does the same (36.0 / 4.4, 3.9.12). (A first version used a
      separate column avg_n_found for this; it was moved into n_found, user
      decision.)
    - avg_n_still_valid + avg_n_invalid = the mean of n_found.
