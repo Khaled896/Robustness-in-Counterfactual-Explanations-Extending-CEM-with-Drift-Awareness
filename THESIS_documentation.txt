@@ -2617,7 +2617,7 @@ By direction of the flip (pooled over the 5 folds, so no std):
 4.5.6: Overview File for Comparison with Phase 1
 
 cv_overview_phase2_drift.csv:
-   - 14 rows x 20 columns: for each of the 2 scenarios, fold 1-5, then
+   - 14 rows x 19 columns: for each of the 2 scenarios, fold 1-5, then
      "mean", then "std" (sample std).
    - The first 10 columns are the same, in the same order and format, as
      in cv_overview_phase1_baseline.csv (3.9.12), so the two files can be
@@ -2646,11 +2646,14 @@ cv_overview_phase2_drift.csv:
      separate column avg_n_found for this; it was moved into n_found, user
      decision.)
    - avg_n_still_valid + avg_n_invalid = the mean of n_found.
-   - avg_pct_still_valid and avg_pct_invalid (mean and std rows only): the
-     same split as percentages of the counterfactuals found in each fold
-     (still valid / n_found x 100, averaged over the 6 later models), then
-     mean and sample std over the 5 folds. They add up to 100.
-       * Why they were added (user decision): B finds more counterfactuals
+   - avg_pct_still_valid (mean and std rows only): the still-valid count
+     as a percentage of the counterfactuals found in each fold (still valid
+     / n_found x 100, averaged over the 6 later models), then mean and
+     sample std over the 5 folds.
+       * The percentage invalid is simply 100 minus this. It had its own
+         column avg_pct_invalid at first, which was removed as redundant
+         (user decision).
+       * Why it was added (user decision): B finds more counterfactuals
          than A, so B has more of both, still valid and invalid. The
          percentages remove that difference in size, so A and B can be
          compared fairly.

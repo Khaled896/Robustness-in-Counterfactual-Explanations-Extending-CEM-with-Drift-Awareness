@@ -36,7 +36,7 @@ FUTURE_STEPS = list(range(2, N_TIME_STEPS + 1))
 VALID_COLS = [f"valid_step{s}" for s in FUTURE_STEPS]
 RUN_LABEL = "phase2_drift"
 SUMMARY_ONLY_COLS = [  # filled in the mean and std rows only
-    "avg_n_still_valid", "avg_n_invalid", "avg_pct_still_valid", "avg_pct_invalid",
+    "avg_n_still_valid", "avg_n_invalid", "avg_pct_still_valid",
 ]
 
 
@@ -148,7 +148,6 @@ def fold_overview(df):
             "avg_n_still_valid": n_still_valid,
             "avg_n_invalid": len(found) - n_still_valid,
             "avg_pct_still_valid": 100 * n_still_valid / len(found),
-            "avg_pct_invalid": 100 * (len(found) - n_still_valid) / len(found),
         })
     return pd.DataFrame(rows)
 
