@@ -202,8 +202,10 @@ class Classifier(nn.Module):
         return self.net(x)  # logits
 
 
-def train_classifier(X_train, y_train, n_features, epochs=200, lr=1e-3):
-    clf = Classifier(n_features) #Instantiate neural network
+def train_classifier(X_train, y_train, n_features, epochs=200, lr=1e-3, clf=None):
+    # clf=None: a new network (Phase 1). Given a trained clf, training continues from its weights.
+    if clf is None:
+        clf = Classifier(n_features) #Instantiate neural network
     opt = torch.optim.Adam(clf.parameters(), lr=lr)#Adam optimizer
     loss_fn = nn.CrossEntropyLoss() # Define loss function
     for _ in range(epochs):

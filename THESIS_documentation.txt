@@ -2255,8 +2255,9 @@ how the CEM objective is extended to account for it.
      so the chunks are reproducible.
 
 4.2.6: Cumulative retraining (main setting)
-   - At step t the classifier is retrained from scratch on chunks 1..t
-     (all data available so far).
+   - At step t the classifier is trained on chunks 1..t (all data
+     available so far). It continues from the previous step's model
+     (warm start, 4.2.9).
    - Consequence: the drift is diluted. In B the malignant share of the
      newest chunk goes from 15% to 60%, but the share in all data seen so
      far only goes from 15% to 37%.
@@ -2288,14 +2289,28 @@ how the CEM objective is extended to account for it.
      standardized values. This changes the scale of the numbers, not the
      correctness of the method.
 
-4.2.9: Same initial weights for every model
-   - The torch seed is reset to 0 before each time-step model is trained,
-     so all models of a fold start from the same random weights.
-   - Why: differences between the models then come only from the data they
-     saw, not from random initialization (initialization randomness
-     belongs to the separate "arbitrariness" notion, Chapter 1).
-   - Variant (not used): warm-starting each model from the previous one
-     (fine-tuning) instead of retraining from scratch.
+4.2.9: Each model continues from the previous one (warm start)
+   - Step 1: a new network, initial weights from torch seed 0 (the same in
+     every fold and scenario), trained on chunk 1.
+   - Step t > 1: a copy of the step t-1 model is trained further on chunks
+     1..t (all data so far, old and new), with the usual settings (200
+     full-batch Adam epochs, lr 1e-3, a fresh Adam optimizer).
+   - Why (user decision): the model should keep what it learned before and
+     learn from the growing pool of data, like a deployed model that is
+     updated rather than replaced.
+   - The copy keeps every step's model unchanged, so M_1..M_7 can all be
+     used afterwards (needed in 4.5).
+   - The step-1 model is exactly the same as before this change (checked),
+     so the counterfactuals of 4.5, which are created with M_1, did not
+     change. Only the later models, and therefore the validity numbers,
+     changed.
+   - First version (replaced): every step was a new network with the same
+     seed-0 starting weights, retrained from scratch on chunks 1..t. The
+     data was cumulative in both versions; only the starting weights of
+     steps 2-7 differ. Both versions are compared in 4.4 and 4.5.4.
+   - Consequence: the models of one fold are no longer independent of each
+     other, and the model at step t has been trained for 200 x t epochs in
+     total.
 
 4.2.10: What stays the same as Phase 1
    - Same dataset, same 5 folds (make_folds), same test rows per fold, same
@@ -2315,8 +2330,12 @@ how the CEM objective is extended to account for it.
    - make_time_chunks(): splits one fold's training rows into 7 disjoint
      chunks following the schedule; checks that every training row is
      used exactly once.
-   - train_time_step_models(): one classifier per step, retrained from
-     scratch on chunks 1..t, no balancing, seed 0 (4.2.6, 4.2.7, 4.2.9).
+   - train_time_step_models(): one classifier per step, trained on chunks
+     1..t, no balancing; step 1 is a new network (seed 0), every later step
+     continues from a copy of the previous model (4.2.6, 4.2.7, 4.2.9).
+   - train_classifier() in cem_prototype.py got an optional argument clf:
+     given a trained model, training continues from its weights; without
+     it (Phase 1) a new network is created exactly as before.
    - describe_time_steps(): per step, the data seen and the model's
      behaviour on the fold's unchanged test rows.
    - No counterfactual search yet: this step only checks that the
@@ -2345,22 +2364,22 @@ far, changed = test predictions changed vs the previous step):
    Scenario A_no_drift (control)
    step  rows  chunk_mal  seen_mal  acc    mal_rec  ben_rec  pred_mal  changed
    1      65   0.371      0.371     0.960  0.920    0.983    0.353     -
-   2     130   0.369      0.370     0.963  0.929    0.983    0.357     0.021
-   3     195   0.369      0.370     0.970  0.934    0.992    0.353     0.011
-   4     260   0.369      0.370     0.968  0.943    0.983    0.362     0.009
-   5     325   0.369      0.370     0.967  0.939    0.983    0.360     0.009
-   6     390   0.378      0.371     0.972  0.953    0.983    0.366     0.009
-   7     455   0.382      0.373     0.977  0.957    0.989    0.364     0.009
+   2     130   0.369      0.370     0.960  0.920    0.983    0.353     0.021
+   3     195   0.369      0.370     0.963  0.920    0.989    0.350     0.018
+   4     260   0.369      0.370     0.961  0.929    0.980    0.359     0.009
+   5     325   0.369      0.370     0.965  0.943    0.978    0.366     0.018
+   6     390   0.378      0.371     0.967  0.948    0.978    0.367     0.002
+   7     455   0.382      0.373     0.963  0.953    0.969    0.374     0.007
 
    Scenario B_label_drift
    step  rows  chunk_mal  seen_mal  acc    mal_rec  ben_rec  pred_mal  changed
    1      65   0.153      0.153     0.940  0.853    0.992    0.323     -
-   2     130   0.225      0.189     0.947  0.883    0.986    0.337     0.042
-   3     195   0.292      0.223     0.968  0.943    0.983    0.362     0.032
-   4     260   0.369      0.260     0.965  0.939    0.980    0.362     0.011
-   5     325   0.446      0.297     0.963  0.939    0.978    0.364     0.009
-   6     390   0.523      0.335     0.970  0.953    0.980    0.367     0.011
-   7     455   0.600      0.373     0.968  0.953    0.978    0.369     0.002
+   2     130   0.225      0.189     0.945  0.873    0.989    0.332     0.033
+   3     195   0.292      0.223     0.956  0.906    0.986    0.346     0.025
+   4     260   0.369      0.260     0.961  0.929    0.980    0.359     0.016
+   5     325   0.446      0.297     0.963  0.934    0.980    0.360     0.009
+   6     390   0.523      0.335     0.965  0.943    0.978    0.366     0.012
+   7     455   0.600      0.373     0.958  0.934    0.972    0.366     0.011
 
    (rows = 65.2 on average; fold 5 has one row more. Per-fold tables are
    in the console output and in the CSV.)
@@ -2370,29 +2389,45 @@ What the numbers say (bullets to put in your own words):
      share rises from 0.153 to 0.600; in A it stays near 0.37.
    - Even the smallest training set (chunk 1, 65 rows) gives a usable
      model: accuracy 0.940 (B) and 0.960 (A).
-   - The drift does move the models, but only a little:
-       * Early in B the models see few malignant cases and lean towards
-         benign: they predict malignant for 32.3% of test rows at step 1
-         (A: 35.3%), and malignant recall is 0.853 (A: 0.920).
-       * The gap closes by step 3-4, because cumulative training dilutes
-         each new chunk (4.2.6).
-       * Test predictions that change from one step to the next: in B 4.2%
-         and 3.2% at steps 2-3, against 2.1% and 1.1% in A. From step 4 on,
-         both are about 1% or less.
+   - The drift moves the models, but only a little, and gradually:
+       * At step 1 the B model has seen few malignant cases and leans
+         towards benign: it predicts malignant for 32.3% of test rows (A:
+         35.3%), and its malignant recall is 0.853 (A: 0.920).
+       * Because each model continues from the previous one (4.2.9), B
+         catches up slowly: predicted-malignant share 0.323, 0.332, 0.346,
+         then 0.359 at step 4, from where it is about equal to A.
+       * Test predictions that change from one step to the next: in B
+         3.3%, 2.5% and 1.6% at steps 2-4; in A 2.1%, 1.8% and 0.9%.
+         Later both are at about 2% or less.
+   - Accuracy hardly rises over the steps (A 0.960 -> 0.963, B 0.940 ->
+     0.958), although the model sees 7 times more data at the end. With
+     114 test rows one row is 0.9 percentage points, so these differences
+     are within noise; the dataset is easy, and 65 rows already give about
+     95%.
    - Step 7 uses the same 455 rows in both scenarios, yet the models are
-     not identical (accuracy 0.968 vs 0.977): the scaler was fitted on a
-     different chunk 1 (4.2.8), so the inputs are standardized differently.
+     not identical (accuracy 0.963 vs 0.958): each scenario has its own
+     scaler (fitted on its own chunk 1, 4.2.8) and its own path through
+     the earlier steps (4.2.9).
    - Interpretation (hypothesis, not tested): Breast Cancer Wisconsin is
      very separable, so changing the class proportions moves the decision
      boundary only slightly and mostly affects cases close to it.
    - Why this still matters for counterfactuals: with kappa = 0 the
-     Phase 1 counterfactuals sit right at the decision boundary (3.4.3),
-     so even a small boundary shift may make them invalid. How often this
-     happens in B compared with A is the next experiment.
-   - Honest note: the drift effect on the classifiers is small. If later
-     results show little difference between A and B, this is a likely
-     reason. Stronger options exist (sliding window, a wider share range,
-     feature drift); none of them has been tried.
+     counterfactuals sit right at the decision boundary (3.4.3), so even a
+     small boundary shift may make them invalid (4.5).
+   - Honest note: the drift effect on the classifiers is small. Stronger
+     options exist (sliding window, a wider share range, feature drift);
+     none of them has been tried.
+
+Compared with the first version (every step retrained from scratch, 4.2.9;
+mean over the 5 folds):
+   - Accuracy at step 7: A 0.977 -> 0.963, B 0.968 -> 0.958 with warm
+     start, about one test row lower (within noise).
+   - B catches up with A more slowly: its predicted-malignant share reached
+     A's level at step 3 (0.362) when retrained from scratch, and at step 4
+     (0.359) with warm start. The model keeps part of what it learned from
+     the early, benign-heavy chunks.
+   - Test predictions changed in B at steps 2-3: 4.2% and 3.2% from
+     scratch, 3.3% and 2.5% with warm start.
 
 ---
 
@@ -2449,75 +2484,85 @@ Per fold (L2 = proximity, standardized; all_future = share_valid_all_future):
 
    Scenario A_no_drift (control)
    fold  n_test  found  success  L2     sparsity  plausib.  future_valid  all_future
-   1     114     31     0.272    0.779  11.7      0.366     0.317         0.194
-   2     114     22     0.193    0.880  10.0      0.183     0.364         0.273
-   3     114     35     0.307    0.968  10.8      0.185     0.352         0.143
-   4     114     30     0.263    0.986  12.0      0.320     0.378         0.233
-   5     113     27     0.239    0.938  12.5      0.296     0.420         0.259
-   mean                 0.255    0.910  11.4      0.270     0.366         0.220
-   std                  0.042    0.084  1.0       0.083     0.037         0.053
+   1     114     31     0.272    0.779  11.7      0.366     0.360         0.194
+   2     114     22     0.193    0.880  10.0      0.183     0.470         0.227
+   3     114     35     0.307    0.968  10.8      0.185     0.524         0.200
+   4     114     30     0.263    0.986  12.0      0.320     0.344         0.200
+   5     113     27     0.239    0.938  12.5      0.296     0.407         0.222
+   mean                 0.255    0.910  11.4      0.270     0.421         0.209
+   std                  0.042    0.084  1.0       0.083     0.075         0.015
 
    Scenario B_label_drift
    fold  n_test  found  success  L2     sparsity  plausib.  future_valid  all_future
-   1     114     35     0.307    1.221  12.0      0.340     0.476         0.371
-   2     114     37     0.325    1.295  13.2      0.402     0.428         0.162
-   3     114     44     0.386    1.128  10.1      0.268     0.322         0.091
-   4     114     35     0.307    1.121  12.4      0.580     0.524         0.286
-   5     113     45     0.398    1.333  12.5      0.305     0.415         0.267
-   mean                 0.345    1.219  12.0      0.379     0.433         0.235
-   std                  0.044    0.096  1.1       0.123     0.075         0.110
+   1     114     35     0.307    1.221  12.0      0.340     0.495         0.400
+   2     114     37     0.325    1.295  13.2      0.402     0.401         0.162
+   3     114     44     0.386    1.128  10.1      0.268     0.303         0.136
+   4     114     35     0.307    1.121  12.4      0.580     0.457         0.200
+   5     113     45     0.398    1.333  12.5      0.305     0.500         0.333
+   mean                 0.345    1.219  12.0      0.379     0.431         0.246
+   std                  0.044    0.096  1.1       0.123     0.082         0.115
 
 Validity on each later model (share of found counterfactuals, mean over
 the 5 folds, std in brackets):
 
    scenario  step 2        step 3        step 4        step 5        step 6        step 7
-   A         0.427 (0.069) 0.407 (0.053) 0.364 (0.062) 0.316 (0.038) 0.356 (0.053) 0.328 (0.045)
-   B         0.487 (0.083) 0.466 (0.123) 0.442 (0.110) 0.434 (0.063) 0.382 (0.064) 0.387 (0.077)
+   A         0.471 (0.087) 0.457 (0.065) 0.408 (0.078) 0.420 (0.066) 0.397 (0.119) 0.374 (0.084)
+   B         0.471 (0.069) 0.439 (0.100) 0.392 (0.101) 0.431 (0.066) 0.437 (0.120) 0.417 (0.117)
 
 By direction of the flip (pooled over the 5 folds, so no std):
 
    scenario  direction             found  future_valid  valid at step 7
-   A         malignant -> benign   58     0.319         0.276
-   A         benign -> malignant   87     0.395         0.356
-   B         malignant -> benign   76     0.217         0.132
-   B         benign -> malignant   120    0.560         0.542
+   A         malignant -> benign   58     0.359         0.293
+   A         benign -> malignant   87     0.464         0.437
+   B         malignant -> benign   76     0.213         0.105
+   B         benign -> malignant   120    0.565         0.608
+
+   (found, success, L2, sparsity and plausibility are the same as in the
+   first version: the counterfactuals are created with M_1, which did not
+   change, 4.2.9.)
 
 4.5.4: What the numbers say (bullets to put in your own words)
    - Counterfactuals are fragile even without drift.
        * In the control A, a counterfactual is on average still valid on
-         only 36.6% of the later models.
-       * Only 22.0% stay valid on all 6 later models.
+         only 42.1% of the later models.
+       * Only 20.9% stay valid on all 6 later models.
        * So retraining alone, on data from the same distribution, already
          breaks most counterfactuals.
    - Most of the damage happens at the first retraining.
-       * In A only 42.7% are still valid at step 2. After that validity
-         falls slowly to 32.8% at step 7.
-       * In B it goes from 48.7% at step 2 to 38.7% at step 7.
+       * Only 47.1% are still valid at step 2, in both A and B. After that
+         validity falls slowly, to 37.4% (A) and 41.7% (B) at step 7.
        * Possible reasons (hypotheses, not tested): with kappa = 0 the
          counterfactuals sit right on M_1's decision boundary (3.4.3), so
          any boundary move can undo them; and M_1 is trained on only 65
          rows, so doubling the data at step 2 changes the model a lot.
-   - Overall, B is not worse than A.
-       * Mean future validity is 0.433 in B and 0.366 in A.
-       * The difference (0.067) is smaller than B's fold-to-fold std
-         (0.075), so it is within normal variation (rough guide, 3.9.12).
-         Do not write that drift makes counterfactuals more robust.
+   - Overall, A and B do not differ.
+       * Still valid on average: 42.1% in A and 43.1% in B. The difference
+         (1.0 percentage point) is far smaller than the fold-to-fold std
+         (about 8 points).
    - The main finding: label drift has a direction, and the overall average
      hides it.
        * malignant -> benign counterfactuals break more often under drift:
-         future validity 0.217 in B against 0.319 in A; at step 7 only
-         13.2% are still valid, against 27.6% in A.
+         future validity 0.213 in B against 0.359 in A; at step 7 only
+         10.5% are still valid, against 29.3% in A.
        * benign -> malignant counterfactuals survive more often under
-         drift: 0.560 in B against 0.395 in A; at step 7, 54.2% against
-         35.6%.
+         drift: 0.565 in B against 0.464 in A; at step 7, 60.8% against
+         43.7%.
+       * So in B, at step 7, the two directions are far apart: 10.5%
+         against 60.8%.
        * Likely explanation (consistent with 4.4, not tested separately):
          in B the later models see more malignant cases and lean more
          towards malignant than M_1 did (share of test rows predicted
-         malignant 0.323 at step 1, 0.369 at step 7). This helps a
+         malignant 0.323 at step 1, 0.366 at step 7). This helps a
          counterfactual that needs "malignant" and hurts one that needs
          "benign".
        * Most of B's counterfactuals (120 of 196) go benign -> malignant,
-         which lifts B's overall average.
+         which lifts B's overall average to the level of A.
+   - Single counterfactuals still switch between valid and invalid from one
+     step to the next, even though each model continues from the previous
+     one: 43 of 145 counterfactuals in A and 46 of 196 in B become valid
+     again after being invalid at an earlier step; 79 (A) and 119 (B) give
+     the same answer on all 6 later models. Training on the new data still
+     moves the boundary in both directions.
    - In real-use terms: if the data shifts towards one class, advice that
      moves a case away from that class is the advice most likely to stop
      working.
@@ -2530,8 +2575,17 @@ By direction of the flip (pooled over the 5 folds, so no std):
          interpreting these two differences.
    - What this result is used for: these are the "before" robustness
      numbers. Any later change to the loss (4.6) has to be compared with
-     future validity 0.366 (A) and 0.433 (B), on the same models and test
-     rows.
+     42.1% (A) and 43.1% (B) still valid, on the same models and test rows.
+   - Compared with the first version (every step retrained from scratch,
+     4.2.9), still valid on average:
+       * A: 36.6% -> 42.1%. Continuing from the previous model keeps more
+         counterfactuals valid in the control scenario. The gain (5.5
+         points) is smaller than one fold-to-fold std (7.5), so it is a
+         tendency, not a clear difference.
+       * B: 43.3% -> 43.1%, no change overall. But the direction effect at
+         step 7 is stronger: malignant -> benign 13.2% -> 10.5%, benign ->
+         malignant 54.2% -> 60.8%.
+       * Why A gains and B does not is not tested.
 
 4.5.5: Caveats to state in the thesis
    - A and B use different scalers and autoencoders, because each is fitted
@@ -2556,6 +2610,9 @@ By direction of the flip (pooled over the 5 folds, so no std):
    - Not checked: whether a test row's own prediction changes under the
      later models. If it does, a counterfactual can count as "valid" on
      that model for a reason unrelated to the suggested change.
+   - The 6 later models of a fold are a chain (each continues from the one
+     before, 4.2.9), not 6 independent retrainings, so their results are
+     not independent either.
 
 4.5.6: Overview File for Comparison with Phase 1
 
@@ -2599,14 +2656,14 @@ cv_overview_phase2_drift.csv:
          compared fairly.
        * avg_pct_still_valid is also the mean of the 6 pct_valid_step
          columns of that fold.
-       * Small detail: the mean of the per-fold percentages (36.6 in A) is
-         not exactly avg_n_still_valid / mean n_found (10.567 / 29.0 = 36.4),
+       * Small detail: the mean of the per-fold percentages (42.1 in A) is
+         not exactly avg_n_still_valid / mean n_found (12.233 / 29.0 = 42.2),
          because the folds have different numbers of counterfactuals.
    - An earlier version of this file had the columns mean_future_validity
      and share_valid_all_future instead. They were replaced by the
      per-step columns above (user decision) and also removed from the
      Phase 1 file. future_validity was also removed from
-     drift_cf_results.csv (4.5.2); the tables in 4.5.3 are unchanged.
+     drift_cf_results.csv (4.5.2).
    - The per-step, count and percentage columns were added without
      re-running the experiment: they come from n_found and the 0/1 values
      valid_step2 ... valid_step7 in drift_cf_results.csv, so they are exact.
@@ -2615,6 +2672,9 @@ cv_overview_phase2_drift.csv:
    - CEM was not changed for this. Re-running the experiment to write this
      file gave a byte-identical drift_cf_results.csv (the run is
      deterministic).
+   - All numbers below are from the warm-start models (4.2.9). The file was
+     written again after that change; only the pct_valid and the
+     still-valid/invalid columns changed.
 
 The three runs side by side (mean over the 5 folds; found = total over the
 5 folds; blank = does not apply):
@@ -2628,9 +2688,9 @@ Still valid on each later model, in percent (mean over the 5 folds, std in
 brackets), and the average number of counterfactuals per fold still valid
 and invalid (averaged over the 6 later models):
 
-   scenario  step 2      step 3       step 4       step 5      step 6      step 7      still valid  invalid
-   A         42.7 (6.9)  40.7 (5.3)   36.4 (6.2)   31.6 (3.8)  35.6 (5.3)  32.8 (4.5)  10.6 (1.7)   18.4 (3.6)
-   B         48.7 (8.3)  46.6 (12.3)  44.2 (11.0)  43.4 (6.3)  38.2 (6.4)  38.7 (7.7)  16.7 (1.9)   22.5 (5.5)
+   scenario  step 2      step 3       step 4       step 5      step 6       step 7       still valid  invalid
+   A         47.1 (8.7)  45.7 (6.5)   40.8 (7.8)   42.0 (6.6)  39.7 (11.9)  37.4 (8.4)   12.2 (3.4)   16.8 (3.3)
+   B         47.1 (6.9)  43.9 (10.0)  39.2 (10.1)  43.1 (6.6)  43.7 (12.0)  41.7 (11.7)  16.8 (3.5)   22.4 (5.1)
 
    (Per fold, on average, A finds 29.0 counterfactuals (std 4.8) and B 39.2
    (std 4.9), so still valid + invalid adds up to those numbers.)
@@ -2639,8 +2699,8 @@ The same split in percent of the counterfactuals found (mean over the 5
 folds, std in brackets):
 
    scenario  found per fold  still valid   invalid
-   A         29.0 (4.8)      36.6% (3.7)   63.4% (3.7)
-   B         39.2 (4.9)      43.3% (7.5)   56.7% (7.5)
+   A         29.0 (4.8)      42.1% (7.5)   57.9% (7.5)
+   B         39.2 (4.9)      43.1% (8.2)   56.9% (8.2)
 
 What the comparison says (bullets to put in your own words):
    - Accuracy and malignant recall are lower than in Phase 1, as expected:
@@ -2654,15 +2714,15 @@ What the comparison says (bullets to put in your own words):
      is trained on only 65 rows.
    - The percentage still valid exists only for the drift runs, because
      only they have later models to check against.
-   - On an average fold in A about 11 of 29 counterfactuals stay valid and
-     18 become invalid; in B about 17 of 39 stay valid and 22 become
+   - On an average fold in A about 12 of 29 counterfactuals stay valid and
+     17 become invalid; in B about 17 of 39 stay valid and 22 become
      invalid. B has more of both only because more searches succeeded in
      B, so compare A and B by the percentages, not by these counts.
-   - By the percentages: 36.6% stay valid in A and 43.3% in B. The
-     difference (6.7 percentage points) is smaller than B's fold-to-fold
-     std (7.5), so A and B do not differ clearly overall (rough guide,
-     3.9.12). The difference that does show is the direction of the flip
-     (4.5.3, 4.5.4).
+   - By the percentages: 42.1% stay valid in A and 43.1% in B. The
+     difference (1.0 percentage point) is far smaller than the fold-to-fold
+     std (7.5-8.2), so A and B do not differ overall (rough guide, 3.9.12).
+     The difference that does show is the direction of the flip (4.5.3,
+     4.5.4).
    - Read this as a description of how the setups differ, NOT as a clean
      before/after: the classifier, the autoencoder and the scaler all
      differ from Phase 1 (4.5.5).

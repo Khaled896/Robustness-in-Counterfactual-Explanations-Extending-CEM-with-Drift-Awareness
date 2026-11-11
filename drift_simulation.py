@@ -11,8 +11,10 @@ Chapter 4):
     rows are split into N_TIME_STEPS chunks; the fold's test rows stay
     untouched and are later the instances that get explained.
   - A "time step" is one retraining of the classifier, not real time.
-    At step t the classifier is retrained FROM SCRATCH on chunks 1..t
-    (cumulative training).
+    At step t the classifier is trained on chunks 1..t (all data so far,
+    cumulative). It is NOT a new network: it starts from the weights of the
+    step t-1 model and continues training (warm start), so the model keeps
+    what it learned before.
   - Two scenarios, built by the same code and differing only in the planned
     malignant share per chunk:
       A_no_drift    -- every chunk has the fold's overall malignant share
@@ -26,9 +28,11 @@ Chapter 4):
   - The scaler is fitted on chunk 1 only (the data available at the first
     step) and kept fixed for every later step and for the test rows, so all
     models of a fold share one input space.
-  - torch seed reset to 0 before every model, so all models of a fold start
-    from the same initial weights and differ only by the data they saw.
+  - torch seed 0 before the step-1 model, so its initial weights are the
+    same in every fold and scenario. Later steps take no new random weights.
 """
+
+import copy
 
 import numpy as np
 import pandas as pd
@@ -87,14 +91,18 @@ def _to_tensor(scaler, X_rows):
 
 
 def train_time_step_models(X, y, chunks, scaler):
-    """One classifier per time step, retrained from scratch on chunks 1..t,
-    without class balancing."""
+    """One classifier per time step, trained on chunks 1..t without class
+    balancing. Step 1 is a new network; every later step starts from a copy
+    of the previous step's model and continues training on all data so far
+    (the copy keeps each step's model unchanged in the returned list)."""
     models = []
+    torch.manual_seed(0)
     for t in range(len(chunks)):
         idx = np.concatenate(chunks[: t + 1])
-        torch.manual_seed(0)
+        previous = copy.deepcopy(models[-1]) if models else None
         models.append(train_classifier(
-            _to_tensor(scaler, X[idx]), torch.tensor(y[idx], dtype=torch.long), X.shape[1]
+            _to_tensor(scaler, X[idx]), torch.tensor(y[idx], dtype=torch.long), X.shape[1],
+            clf=previous,
         ))
     return models
 
