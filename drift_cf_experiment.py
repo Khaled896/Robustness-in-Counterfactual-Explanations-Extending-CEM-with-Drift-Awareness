@@ -35,7 +35,9 @@ from drift_simulation import (
 FUTURE_STEPS = list(range(2, N_TIME_STEPS + 1))
 VALID_COLS = [f"valid_step{s}" for s in FUTURE_STEPS]
 RUN_LABEL = "phase2_drift"
-COUNT_SUMMARY_COLS = ["avg_n_still_valid", "avg_n_invalid"]  # filled in the mean and std rows only
+SUMMARY_ONLY_COLS = [  # filled in the mean and std rows only
+    "avg_n_still_valid", "avg_n_invalid", "avg_pct_still_valid", "avg_pct_invalid",
+]
 
 
 def run_fold_scenario(job):
@@ -67,7 +69,7 @@ def run_fold_scenario(job):
             "found": delta is not None, "new_predicted_class": np.nan,
             "proximity_l2": np.nan, "sparsity_n_features": np.nan,
             "plausibility_ae_mse": np.nan,
-            **{col: np.nan for col in VALID_COLS}, "future_validity": np.nan,
+            **{col: np.nan for col in VALID_COLS},
         }
         if delta is not None:  # failed searches stay NaN, never 0
             x_cf = x0 + delta
@@ -79,7 +81,6 @@ def run_fold_scenario(job):
             rec["plausibility_ae_mse"] = float(torch.mean((x_cf - recon) ** 2))
             valid = [float(_predicted_class(models[s - 1], x_cf) != t0) for s in FUTURE_STEPS]
             rec.update(zip(VALID_COLS, valid))
-            rec["future_validity"] = float(np.mean(valid))
         records.append(rec)
     return records
 
@@ -89,7 +90,8 @@ def print_results(df):
     and validity are over successful searches only."""
     fmt = lambda v: f"{v:.3f}"
     keys = ["scenario", "fold"]
-    found = df[df["found"]]
+    # future_validity: share of the later models on which a counterfactual is still valid
+    found = df[df["found"]].assign(future_validity=lambda d: d[VALID_COLS].mean(axis=1))
     per_fold = pd.concat([
         df.groupby(keys).agg(n_test=("found", "size"), search_success_rate=("found", "mean")),
         found.groupby(keys).agg(
@@ -145,6 +147,8 @@ def fold_overview(df):
             **{f"pct_valid_step{s}": 100 * found[f"valid_step{s}"].mean() for s in FUTURE_STEPS},
             "avg_n_still_valid": n_still_valid,
             "avg_n_invalid": len(found) - n_still_valid,
+            "avg_pct_still_valid": 100 * n_still_valid / len(found),
+            "avg_pct_invalid": 100 * (len(found) - n_still_valid) / len(found),
         })
     return pd.DataFrame(rows)
 
@@ -165,5 +169,6 @@ if __name__ == "__main__":
     print_results(df)
 
     overview_path = f"cv_overview_{RUN_LABEL}.csv"
-    overview = save_cv_overview(fold_overview(df), overview_path, summary_only=COUNT_SUMMARY_COLS)
+    overview = save_cv_overview(fold_overview(df), overview_path,
+                                summary_only=SUMMARY_ONLY_COLS, summarized_counts=["n_found"])
     print(f"\nSaved: {overview_path} ({len(overview)} rows)")

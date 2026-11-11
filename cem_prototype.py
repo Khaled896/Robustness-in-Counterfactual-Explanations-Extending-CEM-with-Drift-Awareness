@@ -638,15 +638,16 @@ OVERVIEW_COLUMNS = [
 OVERVIEW_COUNT_COLUMNS = ["n_test", "n_found"]
 
 
-def save_cv_overview(per_fold, out_path, summary_only=()):
+def save_cv_overview(per_fold, out_path, summary_only=(), summarized_counts=()):
     """Write one row per (scenario, fold), followed by a mean and a sample-std
     row per scenario. Columns beyond OVERVIEW_COLUMNS are added after them.
     Blank, never 0, for what does not apply: the counts in the mean and std
-    rows, and the `summary_only` columns in the per-fold rows. Returns the
-    written table."""
+    rows (except the `summarized_counts`, which get their mean and std there),
+    and the `summary_only` columns in the per-fold rows. Returns the written
+    table."""
     columns = OVERVIEW_COLUMNS + [c for c in per_fold.columns if c not in OVERVIEW_COLUMNS]
     metric_cols = [c for c in per_fold.columns
-                   if c not in ("scenario", "fold", *OVERVIEW_COUNT_COLUMNS)]
+                   if c not in ("scenario", "fold", *OVERVIEW_COUNT_COLUMNS)] + list(summarized_counts)
     blocks = []
     for scenario, part in per_fold.groupby("scenario", sort=False):
         summary = part[metric_cols].agg(["mean", "std"])
@@ -655,8 +656,12 @@ def save_cv_overview(per_fold, out_path, summary_only=()):
             summary.rename_axis("fold").reset_index().assign(scenario=scenario),
         ]
     table = pd.concat(blocks, ignore_index=True).reindex(columns=columns)
+    is_summary = table["fold"].isin(["mean", "std"])
     for col in OVERVIEW_COUNT_COLUMNS:  # NaN forces float; Int64 keeps 114 instead of 114.00000
-        table[col] = table[col].astype("Int64")
+        counts = table[col].where(~is_summary).astype("Int64").astype(object)
+        if col in summarized_counts:  # whole numbers per fold, 5 decimals for mean and std
+            counts = counts.where(~is_summary, table[col].map("{:.5f}".format))
+        table[col] = counts
     table.to_csv(out_path, index=False, float_format="%.5f")
     return table
 

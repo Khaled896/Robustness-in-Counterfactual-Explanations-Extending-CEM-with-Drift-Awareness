@@ -2415,7 +2415,7 @@ What the numbers say (bullets to put in your own words):
      parallel processes. Each sets its own seeds, so this does not change
      the results.
    - Outputs: drift_cf_results.csv, 1138 rows (2 scenarios x 569 test rows)
-     x 17 columns; and cv_overview_phase2_drift.csv, the summary per fold
+     x 16 columns; and cv_overview_phase2_drift.csv, the summary per fold
      (4.5.6).
 
 4.5.2: What the columns and metrics mean
@@ -2428,7 +2428,10 @@ What the numbers say (bullets to put in your own words):
    - valid_step2 ... valid_step7: 1 if the counterfactual is still valid on
      that model, 0 if not.
    - future_validity: share of the 6 later models on which it is still
-     valid (1.0 = all of them, 0.0 = none). Higher = more robust.
+     valid (1.0 = all of them, 0.0 = none). Higher = more robust. It is the
+     mean of valid_step2 ... valid_step7 of that row. It was a column of
+     drift_cf_results.csv at first and was removed (user decision); the
+     script still computes it for the console output and the tables below.
    - Failed searches are blank, never 0 (3.9.4). All averages below are
      over found counterfactuals only.
    - share_valid_all_future (tables only): share of found counterfactuals
@@ -2551,7 +2554,7 @@ By direction of the flip (pooled over the 5 folds, so no std):
 4.5.6: Overview File for Comparison with Phase 1
 
 cv_overview_phase2_drift.csv:
-   - 14 rows x 18 columns: for each of the 2 scenarios, fold 1-5, then
+   - 14 rows x 20 columns: for each of the 2 scenarios, fold 1-5, then
      "mean", then "std" (sample std).
    - The first 10 columns are the same, in the same order and format, as
      in cv_overview_phase1_baseline.csv (3.9.12), so the two files can be
@@ -2573,14 +2576,34 @@ cv_overview_phase2_drift.csv:
      and averaged over those 6 models; avg_n_invalid is n_found minus that
      number. The mean and std rows give the mean and sample std of these
      per-fold numbers over the 5 folds.
+   - n_found: in this file the mean and std rows also hold the mean and
+     sample std of n_found over the 5 folds (29.0 / 4.8 in A, 39.2 / 4.9 in
+     B), written with 5 decimals; the fold rows stay whole numbers. The
+     Phase 1 file leaves these two cells blank. (A first version used a
+     separate column avg_n_found for this; it was moved into n_found, user
+     decision.)
+   - avg_n_still_valid + avg_n_invalid = the mean of n_found.
+   - avg_pct_still_valid and avg_pct_invalid (mean and std rows only): the
+     same split as percentages of the counterfactuals found in each fold
+     (still valid / n_found x 100, averaged over the 6 later models), then
+     mean and sample std over the 5 folds. They add up to 100.
+       * Why they were added (user decision): B finds more counterfactuals
+         than A, so B has more of both, still valid and invalid. The
+         percentages remove that difference in size, so A and B can be
+         compared fairly.
+       * avg_pct_still_valid is also the mean of the 6 pct_valid_step
+         columns of that fold.
+       * Small detail: the mean of the per-fold percentages (36.6 in A) is
+         not exactly avg_n_still_valid / mean n_found (10.567 / 29.0 = 36.4),
+         because the folds have different numbers of counterfactuals.
    - An earlier version of this file had the columns mean_future_validity
      and share_valid_all_future instead. They were replaced by the
      per-step columns above (user decision) and also removed from the
-     Phase 1 file. drift_cf_results.csv still has future_validity per test
-     row, and the tables in 4.5.3 are unchanged.
-   - The per-step columns were added without re-running the experiment:
-     they come from the 0/1 values valid_step2 ... valid_step7 in
-     drift_cf_results.csv, so they are exact.
+     Phase 1 file. future_validity was also removed from
+     drift_cf_results.csv (4.5.2); the tables in 4.5.3 are unchanged.
+   - The per-step, count and percentage columns were added without
+     re-running the experiment: they come from n_found and the 0/1 values
+     valid_step2 ... valid_step7 in drift_cf_results.csv, so they are exact.
    - Written by the same function as the Phase 1 file
      (save_cv_overview() in cem_prototype.py).
    - CEM was not changed for this. Re-running the experiment to write this
@@ -2603,8 +2626,15 @@ and invalid (averaged over the 6 later models):
    A         42.7 (6.9)  40.7 (5.3)   36.4 (6.2)   31.6 (3.8)  35.6 (5.3)  32.8 (4.5)  10.6 (1.7)   18.4 (3.6)
    B         48.7 (8.3)  46.6 (12.3)  44.2 (11.0)  43.4 (6.3)  38.2 (6.4)  38.7 (7.7)  16.7 (1.9)   22.5 (5.5)
 
-   (Per fold, on average, A finds 29.0 counterfactuals and B 39.2, so still
-   valid + invalid adds up to those numbers.)
+   (Per fold, on average, A finds 29.0 counterfactuals (std 4.8) and B 39.2
+   (std 4.9), so still valid + invalid adds up to those numbers.)
+
+The same split in percent of the counterfactuals found (mean over the 5
+folds, std in brackets):
+
+   scenario  found per fold  still valid   invalid
+   A         29.0 (4.8)      36.6% (3.7)   63.4% (3.7)
+   B         39.2 (4.9)      43.3% (7.5)   56.7% (7.5)
 
 What the comparison says (bullets to put in your own words):
    - Accuracy and malignant recall are lower than in Phase 1, as expected:
@@ -2622,6 +2652,11 @@ What the comparison says (bullets to put in your own words):
      18 become invalid; in B about 17 of 39 stay valid and 22 become
      invalid. B has more of both only because more searches succeeded in
      B, so compare A and B by the percentages, not by these counts.
+   - By the percentages: 36.6% stay valid in A and 43.3% in B. The
+     difference (6.7 percentage points) is smaller than B's fold-to-fold
+     std (7.5), so A and B do not differ clearly overall (rough guide,
+     3.9.12). The difference that does show is the direction of the flip
+     (4.5.3, 4.5.4).
    - Read this as a description of how the setups differ, NOT as a clean
      before/after: the classifier, the autoencoder and the scaler all
      differ from Phase 1 (4.5.5).
