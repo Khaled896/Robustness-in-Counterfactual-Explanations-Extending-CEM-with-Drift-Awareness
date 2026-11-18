@@ -648,8 +648,9 @@ def save_cv_overview(per_fold, out_path, summary_only=(), summarized_counts=()):
     and the `summary_only` columns in the per-fold rows. Returns the written
     table."""
     columns = OVERVIEW_COLUMNS + [c for c in per_fold.columns if c not in OVERVIEW_COLUMNS]
+    count_cols = list(dict.fromkeys(OVERVIEW_COUNT_COLUMNS + list(summarized_counts)))
     metric_cols = [c for c in per_fold.columns
-                   if c not in ("scenario", "fold", *OVERVIEW_COUNT_COLUMNS)] + list(summarized_counts)
+                   if c not in ("scenario", "fold", *count_cols)] + list(summarized_counts)
     blocks = []
     for scenario, part in per_fold.groupby("scenario", sort=False):
         summary = part[metric_cols].agg(["mean", "std"])
@@ -659,7 +660,7 @@ def save_cv_overview(per_fold, out_path, summary_only=(), summarized_counts=()):
         ]
     table = pd.concat(blocks, ignore_index=True).reindex(columns=columns)
     is_summary = table["fold"].isin(["mean", "std"])
-    for col in OVERVIEW_COUNT_COLUMNS:  # NaN forces float; Int64 keeps 114 instead of 114.00000
+    for col in count_cols:  # NaN forces float; Int64 keeps 114 instead of 114.00000
         counts = table[col].where(~is_summary).astype("Int64").astype(object)
         if col in summarized_counts:  # whole numbers per fold, 5 decimals for mean and std
             counts = counts.where(~is_summary, table[col].map("{:.5f}".format))

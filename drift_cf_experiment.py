@@ -38,6 +38,9 @@ RUN_LABEL = "phase2_drift"
 SUMMARY_ONLY_COLS = [  # filled in the mean and std rows only
     "avg_n_still_valid", "avg_n_invalid", "avg_pct_still_valid",
 ]
+# Direction of the flip, named after t0 = M_1's prediction (the class the patient is moved away from)
+DIRECTIONS = {"mal_to_ben": MALIGNANT, "ben_to_mal": 1 - MALIGNANT}
+DIRECTION_COUNT_COLS = [f"n_found_{name}" for name in DIRECTIONS]
 
 
 def run_fold_scenario(job):
@@ -149,6 +152,12 @@ def fold_overview(df):
             "avg_n_invalid": len(found) - n_still_valid,
             "avg_pct_still_valid": 100 * n_still_valid / len(found),
         })
+        for name, t0 in DIRECTIONS.items():
+            part_dir = found[found["predicted_class"] == t0]
+            rows[-1].update({
+                f"n_found_{name}": len(part_dir),
+                f"pct_valid_step{N_TIME_STEPS}_{name}": 100 * part_dir[f"valid_step{N_TIME_STEPS}"].mean(),
+            })
     return pd.DataFrame(rows)
 
 
@@ -169,5 +178,6 @@ if __name__ == "__main__":
 
     overview_path = f"cv_overview_{RUN_LABEL}.csv"
     overview = save_cv_overview(fold_overview(df), overview_path,
-                                summary_only=SUMMARY_ONLY_COLS, summarized_counts=["n_found"])
+                                summary_only=SUMMARY_ONLY_COLS,
+                                summarized_counts=["n_found"] + DIRECTION_COUNT_COLS)
     print(f"\nSaved: {overview_path} ({len(overview)} rows)")

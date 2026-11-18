@@ -19,10 +19,11 @@ Chapter 4):
     malignant share per chunk:
       A_no_drift    -- every chunk has the fold's overall malignant share
                        (control: only the amount of data grows)
-      B_label_drift -- malignant share rises linearly from
-                       LABEL_SHARE_START (chunk 1) to LABEL_SHARE_END (last
-                       chunk). Within a class, rows are assigned at random,
-                       so P(x | y) stays the same and only P(y) drifts.
+      B_label_drift -- malignant share rises along a convex (roughly
+                       exponential) curve, LABEL_SHARES_B: slowly at first,
+                       steeply in the last chunks. Within a class, rows are
+                       assigned at random, so P(x | y) stays the same and
+                       only P(y) drifts.
   - No class balancing for the time-step models: oversampling to 50/50
     would cancel the label drift being simulated.
   - The scaler is fitted on chunk 1 only (the data available at the first
@@ -43,8 +44,10 @@ from sklearn.preprocessing import StandardScaler
 from cem_prototype import load_raw_data, make_folds, train_classifier
 
 N_TIME_STEPS = 7
-LABEL_SHARE_START = 0.15  # planned malignant share of chunk 1 (scenario B)
-LABEL_SHARE_END = 0.60    # planned malignant share of the last chunk (scenario B)
+# Planned malignant share of chunks 1..7 in scenario B. Convex instead of the
+# earlier linear 15% -> 60%; it averages 37.4%, the dataset's own share, so
+# every training row is still used exactly once.
+LABEL_SHARES_B = (0.10, 0.12, 0.16, 0.24, 0.40, 0.70, 0.90)
 SCENARIOS = ("A_no_drift", "B_label_drift")
 MALIGNANT = 0
 
@@ -57,7 +60,7 @@ def malignant_schedule(chunk_sizes, n_malignant, scenario):
     if scenario == "A_no_drift":
         shares = np.full(len(sizes), n_malignant / sizes.sum())
     else:
-        shares = np.linspace(LABEL_SHARE_START, LABEL_SHARE_END, len(sizes))
+        shares = np.asarray(LABEL_SHARES_B)
     raw = shares * sizes
     raw = raw * n_malignant / raw.sum()
     counts = np.floor(raw).astype(int)
