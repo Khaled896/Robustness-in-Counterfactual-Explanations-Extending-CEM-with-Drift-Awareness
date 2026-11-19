@@ -1,407 +1,334 @@
-# Handoff: Master Thesis CEM Project
+# Handoff: CEM drift-robustness thesis (state on 2026-11-19)
 
-Written 2026-10-24 so a new chat can continue without the old context window.
-Everything below reflects the state AFTER the user undid the last experiment step
-(see "Housekeeping"). Treat that discarded step as if it never happened.
+Read this whole file before doing anything. It describes the project as it is NOW.
+Things that were tried and then undone are listed only in section 8, so they are not repeated.
 
----
-
-## 0. How the next assistant should use this file
-
-- Read sections 1-3 first (goal, user, working rules), then 7-8 (code and docs state).
-- Do not re-do anything listed under "Decided" without the user asking.
-- Do not start Phase 2 or any new experiment until the user confirms the next step
-  (section 13). The user wants step-by-step work with confirmation before advancing.
-- Before editing `cem_prototype.py` or `THESIS_documentation.txt`, read the current
-  file contents: the user edits both by hand and sometimes undoes edits.
-- File editing and running code need Agent mode; Ask mode is read-only.
+The next task is **extending the CEM loss function so that counterfactuals stay valid under data drift** (section 10).
 
 ---
 
-## 1. Goal
+## 1. Working rules from the user (they must be followed)
 
-Master thesis, University of Bielefeld. Student: Khaled Hesham Elsayed Saber.
-
-Title: **Robustness in Counterfactual Explanations: Extending the Optimization
-Objectives of Counterfactual Generation Methods**.
-
-Problem: a counterfactual ("raise income by X to get the loan") can silently become
-invalid when the model is later retrained. Three robustness notions:
-
-1. **Data drift** (PRIMARY deliverable): will a counterfactual stay valid across
-   plausible future/retrained models?
-2. **Sensitivity**: counterfactuals that land just barely over the decision boundary
-   are fragile; how far past the boundary must they be, without an arbitrary number?
-3. **Fuzziness / arbitrariness**: similar inputs, or the same input with a different
-   seed / fold / architecture, get different explanations.
-
-Planned approach: extend the CEM (Contrastive Explanation Method, Dhurandhar et al.
-2018) objective with one modular term per notion, each with its own weight
-(switchable). The drift term checks a candidate counterfactual against an ensemble
-of retrained models (bootstrapped resampling, seed change, or a shift of the data).
-Primary research question: how can CEM's objective be extended so counterfactuals
-stay valid under data/model drift, and what is the trade-off with proximity,
-sparsity and plausibility? Sensitivity and arbitrariness are secondary, only if time
-permits.
-
-Expected contribution: an empirically evaluated extension of CEM with drift
-robustness (plus metrics for each notion).
-
-Professor / supervisor guidance (must be respected):
-
-- Simulate drift by reorganising an EXISTING real dataset (shuffling rows, custom fold
-  splits, quantiles, optionally a gradual synthetic shift of a real variable), not by
-  generating a synthetic dataset.
-- `pip install alibi` cannot customise the objective; so CEM was implemented FROM
-  SCRATCH (in PyTorch) from the paper.
-- Supervisor rule: if the search hits the max iterations without a counterfactual,
-  throw away its distance/proximity (do not score it as 0). The iteration count is
-  the stopping criterion.
+1. **No change without approval, reviewed through git.**
+   - The repo is a git repo on branch `main`.
+   - Make your changes, but **do not commit them**. The user reviews them in VS Code Source Control (green = added, red = removed), then commits or undoes them.
+   - Only commit when the user explicitly says so. End every commit message with:
+     `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`
+   - For anything non-trivial, first propose the plan in chat and wait for an OK.
+2. **After every change, explain it simply, step by step:** what was changed, how, and why.
+3. **Document everything in `THESIS_documentation.txt`:** every code change, decision and consideration, in the right section and order.
+   - Style: a plain bullet outline in simple language. The user rewrites it in their own words.
+   - Use headings like `4.5.6: Title`.
+   - Explain what each number means and how it was computed.
+   - Label hypotheses as hypotheses ("not tested").
+   - Record decisions the user made as "(user decision)".
+   - When something is removed, the user usually wants a short note that it existed and was removed (user decision). Exception: when the user says "remove everything related to it, as if it was never there", remove it with no trace.
+4. **When the user writes "question(s)" and "no action", answer only.** Don't touch any files.
+5. **Report honestly** (supervisor stance, see 2). A result where the extension does not help is still a valid result.
+6. **Don't add columns, files or extras that weren't asked for.** The user has removed many such additions (section 8). Suggest them in chat instead.
+7. **Practical things on this machine (Windows):**
+   - Tools: Git Bash via the Bash tool, plus PowerShell.
+   - Project files use **CRLF** line endings. When editing with a script, normalize to LF, assert that the old text occurs exactly once, replace it, then write back as CRLF.
+   - A bash heredoc that contains Python triple quotes fails. Write the script with the Write tool into the scratchpad and run it with `python <file>`.
+   - Run the long scripts in the background.
+8. **Memory files** are in `C:\Users\khale\.claude\projects\D--Desktop-D-UNI-Bielefeld-Thesis-CEM-Thesis-code\memory\`.
 
 ---
 
-## 2. Working with this user
+## 2. The thesis
 
-- Preferred style (stored in user memory): step-by-step mentoring, explain
-  why / what / how for each milestone, wait for confirmation before advancing, short
-  quizzes to check understanding, prioritise debugging help when stuck. Do not
-  generate the whole project at once.
-- Responses: short, impersonal, no emojis.
-- Documentation (`THESIS_documentation.txt`) is NOT the thesis text. It is an outline
-  in simple bullet points that the user rewrites in their own words. Keep bullets
-  clear and simple; explain what each number means and how it was computed.
-- Headings are plain numbers: `3.9.1: Title` (never the word "SECTION"/"SUBSECTION").
-- The user sometimes undoes edits they do not want. Never assume a previous edit
-  survived; re-read the file.
-- Be honest in documentation: no claims of tuning that was not done, label
-  hypotheses as hypotheses.
+- **What:** a Master's thesis at the University of Bielefeld: "Robustness in Counterfactual Explanations: Extending the Optimization Objectives of Counterfactual Generation Methods".
+- **Primary research question:** how can CEM's objective be extended so that counterfactuals stay valid when the model is retrained under data drift, and what does that cost in proximity, sparsity and plausibility?
+  - Sensitivity and fuzziness (notions 2 and 3) are secondary and optional.
+- **Dataset:** sklearn Breast Cancer Wisconsin. 569 rows, 30 features, 0 = malignant (37%), 1 = benign (63%). It's a stand-in dataset.
+- **Supervisor guidance:**
+  - Drift must be simulated by **reorganising the real data**, not by generating synthetic data.
+  - The aim is **not** to beat baselines. The aim is to show the method applied and extended with sound research practice: a fixed baseline, the same folds and metrics, one change at a time, honest reporting , overall methodology and Critical assessment of the findings.
+  - Before/after comparisons use the cv_overview CSVs (mean and std over 5 folds).
+  - A difference smaller than about one fold-to-fold std counts as normal variation (a rough guide, not a statistical test).
+- **Naming conflict to be aware of:** the docs (Chapter 1) call the drift work "Phase 1". The code and Chapters 3–4 use "Phase 1 = baseline CEM" and "Phase 2 = drift". Use the code's naming.
 
 ---
 
-## 3. Environment
+## 3. Files
 
-- Windows, PowerShell, Python 3.13, PyTorch, scikit-learn, pandas, NumPy.
-- Workspace: `d:\Desktop-D\UNI Bielefeld\Thesis\CEM_Thesis_code`.
-- PowerShell has no `head`; use `Select-Object -First N`.
-- Runtime: one counterfactual search on 114 test instances takes about 7 minutes
-  (about 3.6 s per instance, always runs the full 2500 iterations). Full 5-fold run:
-  about 35-40 minutes. Run long jobs asynchronously.
+| File | What it is | Run time |
+|---|---|---|
+| `cem_prototype.py` | Phase 1. CEM from scratch in PyTorch, 5-fold CV, plus shared helpers (`load_raw_data`, `make_folds`, `Classifier`, `train_classifier(..., clf=None)`, `train_autoencoder`, `find_counterfactual`, `_greedy_prune`, `_predicted_class`, `save_cv_overview`, `OVERVIEW_COLUMNS`). `python cem_prototype.py` | ~35–40 min |
+| `counterfactual_results_fold1..5.csv` | Phase 1 per-instance results (97 columns) | |
+| `cv_overview_phase1_baseline.csv` | Phase 1 baseline: 5 folds plus mean and std, 10 columns | |
+| `drift_simulation.py` | Phase 2 step 1: builds the time-step chunks and models M_1..M_7, writes `drift_time_steps_overview.csv` (70 rows) | ~50 s |
+| `drift_cf_experiment.py` | Phase 2 step 2: vanilla CEM at step 1, then checks validity on M_2..M_7. Writes `drift_cf_results.csv` (1138 rows × 16 columns) and `cv_overview_phase2_drift.csv` (14 rows × 23 columns). Uses `ProcessPoolExecutor`, `torch.set_num_threads(1)` | ~10 min |
+| `THESIS_documentation.txt` | The user's thesis notes (~2900 lines). Chapters 1–2 are outline/template text; Chapter 3 = Phase 1; Chapter 4 = Phase 2 (real, current) | |
+| `Handoff.md` | This file | |
+
+All runs are deterministic: re-running gives byte-identical CSVs.
 
 ---
 
-## 4. Files in the workspace
+## 4. Phase 1: baseline CEM (committed, approved; don't change it)
 
-| File | Status |
+**Loss**, in standardized feature space, with `t0` = the classifier's own prediction:
+
+```
+L(δ) = c·f_κ + β·‖δ‖₁ + ‖δ‖₂² + γ·Σ(AE(x+δ) − (x+δ))²
+f_κ = max(p_t0 − max_{i≠t0} p_i, −κ)        # p = SOFTMAX PROBABILITIES (not logits)
+```
+
+**Settings:** κ=0, c=150, β=1.5, γ=0.2, Adam lr=0.02, n_iter=2500 (the only stopping rule), prune_passes=3.
+
+**How the search works:**
+1. After each step, if the prediction has flipped, δ is kept when it has the best `β·L1 + L2`. The AE term is not part of this selection score.
+2. After the loop, `_greedy_prune` zeroes the smallest changes, keeping each zero only if the prediction is still flipped.
+3. A failed search returns `None`. Its metrics are NaN, never 0 (supervisor rule).
+
+**Classifier:**
+- Architecture: 30-32-16-2 MLP, Adam lr 1e-3, 200 full-batch epochs.
+- Phase 1 oversamples the training set to 50/50. The autoencoder (30-16-8-16-30, 300 epochs) is trained on the raw training rows.
+
+**5-fold CV (`make_folds`):**
+- Fold 1 is the original 80/20 split (random_state 0).
+- Folds 2–5 come from `StratifiedKFold(4, shuffle, rs=0)` on the remaining 80%.
+- Test sizes: 114, 114, 114, 114, 113.
+- `torch.manual_seed(0)` is set at the start of each fold.
+
+**Baseline results (mean over folds, std in brackets):**
+
+| | |
 |---|---|
-| `cem_prototype.py` | Main code (actively edited). Current state: section 7 |
-| `THESIS_documentation.txt` | Main documentation outline (actively edited). State: section 8 |
-| `counterfactual_results_fold1.csv` ... `fold5.csv` | Outputs of the last accepted full run (97 columns each) |
-| `THESIS_documentation.md` | Older markdown copy of the documentation; probably stale, not maintained |
-| `__pycache__/` | Python cache |
-
-Files from earlier sessions that NO LONGER exist (do not rely on them): `cem.py`,
-`PROTOTYPE_REPORT.md`, `PHASE_2_PLAN.md`, `PHASE_2_RESULTS.md`, `COMPLETE_SUMMARY.md`,
-`SCOPE_INTEGRATION_GUIDE.md`, `THESIS_OUTLINE.md`, `THESIS_OUTLINE_CLEAN.txt`,
-`cem_prototype_phase2.py`, `cem_phase2_comparison.py`, `cem_phase2_analysis.py`,
-`phase1_full_test_results.csv`, `counterfactual_summary.csv`,
-`counterfactual_feature_changes.csv`, `counterfactual_results.csv`.
+| accuracy | 0.975 (0.010) |
+| malignant recall | 0.957 (0.031) |
+| search success | 31.6% (3.9) |
+| counterfactuals found | 180 total, 36.0 per fold |
+| L2 | 0.985 |
+| sparsity | 13.6 of 30 |
+| plausibility (AE MSE) | 0.204 |
 
 ---
 
-## 5. What has been done (chronological)
+## 5. Phase 2: drift simulation (current design; the latest step is uncommitted, see 9)
 
-### 5.1 Phase 1 baseline (CEM from scratch)
+All in `drift_simulation.py`.
 
-- Wrote a minimal CEM in PyTorch on sklearn's Breast Cancer Wisconsin dataset
-  (569 rows, 30 features, malignant = 0, benign = 1). Temporary stand-in dataset;
-  later candidates mentioned in code: German Credit, HELOC, Adult, or the thesis
-  dataset.
-- Loss (four separable terms): validity `c * f_kappa` + sparsity `beta * L1` +
-  proximity `L2^2` + plausibility `gamma * ||AE(x+delta) - (x+delta)||^2`.
-- Optimiser: plain Adam on the whole loss (simpler than the paper's FISTA), then a
-  greedy pruning step that zeroes the smallest changes if the prediction still flips.
-- Early validation (single unbalanced split): classifier accuracy 0.956, AE MSE 0.279,
-  test instance #0 got a counterfactual with 16/30 features changed, L2 1.321.
+**Chunks:**
+- Each fold's ~455 training rows are split into **7 chunks of 65** (fold 5's first chunk has 66).
+- A "time step" = one retraining. The test rows of the fold are untouched.
 
-### 5.2 Documentation workflow
+**Shared chunk 1 (latest design, user decision):**
+- Chunk 1 is the **same rows in both scenarios**: `FIRST_CHUNK_SHARE = 0.20`, i.e. 13 malignant out of 65.
+- So M_1, the scaler, the autoencoder and all counterfactuals are identical in A and B. The comparison is paired.
 
-- Created a long writing outline, merged the user's Master Thesis Scope into it,
-  converted it to a plain-text file for Google Docs, and renamed it to
-  `THESIS_documentation.txt`.
-- Several rounds of corrections to the Chapter 3 text (see section 10).
+**The two scenarios:**
+- **A_no_drift:** chunks 2–7 are flat at about 40% malignant (26 or 27 rows per chunk).
+  - A has **one jump at step 2** (20% → 40%) and is stable afterwards. So it's a control for *gradual* drift, not for "no change at all". The name was kept on purpose.
+- **B_label_drift:** chunks 2–7 follow `LABEL_SHARES_B = (0.20, 0.22, 0.26, 0.34, 0.55, 0.85)`, a convex rise.
+  - Fold 1 counts: 13, 13, 14, 17, 22, 36, 55 malignant.
 
-### 5.3 Evaluation methodology improvements (all in the code, all documented)
+**Rules for building the chunks:**
+- Every training row is used exactly once.
+- The planned counts for chunks 2–7 are rescaled to the fold's remaining malignant rows, using largest-remainder rounding (`malignant_schedule`).
+- Rows within a class are shuffled with seed 0, and the order doesn't depend on the scenario. That's why chunk 1 is identical in A and B.
+- This is label shift only: P(y) drifts, P(x|y) does not.
 
-1. Class-balance reporting (`check_class_balance`).
-2. Oversampling of the minority class in the TRAINING set only
-   (`balance_training_set`), never the test set.
-3. Precision / recall / F1 / support plus accuracy (`evaluate_classifier_metrics`).
-4. `n_iter` documented as the only stopping criterion; failed searches give NaN, never 0.
-5. Printed feature table: current / required / difference, 5 decimals.
-6. Full test-set evaluation: one search per test instance, one result row per instance.
-7. Per-instance plausibility (AE MSE at the counterfactual) shown separately from the
-   one-off test-set AE MSE.
-8. Scaling clarified: StandardScaler (mean and std), fitted on training rows only;
-   everything runs in standardized space; reverse scaling is used only to display or
-   store feature values.
-9. `CHANGE_THRESHOLD = 1e-6` (standardized units) defines "feature changed".
-10. 5-fold cross-validation (section 6, decision D11).
+**Retraining:**
+- **Cumulative data:** step t trains on chunks 1..t.
+- **Warm start:** step t continues from a copy of M_{t−1}, for 200 epochs with a fresh Adam. Step 1 is a new network with `torch.manual_seed(0)`.
+- **No class balancing** (it would cancel the drift).
+- **The scaler is fitted on chunk 1 only** and kept fixed for every step and for the test rows.
 
-### 5.4 Latest accepted run
+**Consequences:**
+- The share of malignant rows in all data seen goes from 20% to 37% in **both** scenarios. A does it at step 2; B mostly at steps 6–7.
+- At step 7 both models have seen exactly the same 455 rows. The step-7 difference between A and B comes only from the order of the data, carried over by the warm start.
 
-5 folds completed; results in section 9. Fold 1 is identical to the earlier
-single-split run (verified: same scaled tensors, accuracy 0.965, AE MSE 0.279, and
-byte-for-byte identical CSV).
+**Simulation results (mean over folds):**
+- M_1 (shared): accuracy 0.951, malignant recall 0.882, predicted malignant 33.4%.
+- Predicted-malignant share at steps 1→7:
+  - A: 0.334, 0.360, then flat at about 0.36
+  - B: 0.334, 0.341, 0.350, 0.355, 0.352, 0.362, 0.371
+- Accuracy is 0.95–0.97 throughout.
 
 ---
 
-## 6. Decisions made (and why)
+## 6. Phase 2: counterfactual validity experiment (`drift_cf_experiment.py`)
 
-| ID | Decision | Why |
+**Per fold and scenario:**
+1. Build the chunks, the scaler and M_1..M_7.
+2. Train the autoencoder on chunk 1 (seed 0).
+3. For every test row: `t0 = M_1`'s prediction, then `find_counterfactual(x0, M_1, ae, t0)`. CEM is unchanged.
+4. For each counterfactual found: `valid_step{s}` = 1 if M_s does **not** predict t0 (only the predicted label counts).
+
+**Columns of `drift_cf_results.csv`:** scenario, fold, instance_idx, true_label, predicted_class (= t0), found, new_predicted_class, proximity_l2, sparsity_n_features, plausibility_ae_mse, valid_step2..valid_step7.
+
+**Columns of `cv_overview_phase2_drift.csv`** (written by `save_cv_overview`):
+- The 10 Phase-1 columns:
+  - scenario, fold, n_test, n_found, accuracy, malignant_recall, search_success_rate, mean_proximity_l2, mean_sparsity, mean_plausibility.
+  - accuracy and malignant_recall belong to M_1.
+  - n_found has its mean and std in the summary rows.
+- `pct_valid_step2..7`
+- `avg_n_still_valid`, `avg_n_invalid`, `avg_pct_still_valid`. These are filled only in the mean and std rows.
+  - `avg_pct_still_valid` = per fold, the mean of the 6 `pct_valid_step` values; then the mean over the folds.
+- `n_found_mal_to_ben`, `pct_valid_step7_mal_to_ben`, `n_found_ben_to_mal`, `pct_valid_step7_ben_to_mal`. The direction is named after t0, the class the patient is moved *away from*.
+
+**Current results (the "before" numbers for the loss extension):**
+- The counterfactuals are the same in A and B:
+  - 191 found (38.2 per fold, std 6.2): 69 malignant → benign and 122 benign → malignant
+  - success 33.6%, L2 1.181, sparsity 11.6, plausibility 0.288
+
+| | A | B |
 |---|---|---|
-| D1 | Implement CEM from scratch in PyTorch | Alibi cannot customise the objective (professor) |
-| D2 | Adam instead of FISTA + greedy pruning | Simpler to extend and debug; documented trade-off |
-| D3 | Hyperparameters: kappa 0.0, c 150, beta 1.5, gamma 0.2, lr 0.02, n_iter 2500, prune_passes 3; classifier 200 epochs lr 1e-3; AE 300 epochs lr 1e-3 | Starting defaults. NOT tuned; documentation says so |
-| D4 | Balance only the training rows, after the split | Test set must keep the real class distribution; avoids leakage |
-| D5 | Autoencoder trained on the NON-resampled training data | It should model the true data manifold, not duplicated minority rows |
-| D6 | All metrics computed in STANDARDIZED space; reverse-scale only for display/storage | Otherwise large-scale features (e.g. worst area) dominate L2 |
-| D7 | `n_iter` is the only stopping rule; failed search => NaN, excluded from averages | Supervisor rule |
-| D8 | Counterfactual direction: t0 = the classifier's own prediction, so both directions are searched | Every instance gets a counterfactual attempt |
-| D9 | One result file per fold with 97 columns: 7 summary + 30 features x (current, required, difference); unchanged features and failed searches are blank (never 0); values written with 5 decimals | User rejected the wide "delta" CSV, then asked to merge the two linked files into one |
-| D10 | Demo (single explained instance) runs in every fold: first malignant-predicted instance of that fold that has a counterfactual | Instance #0 often has none after balancing; user asked for a demo in every fold |
-| D11 | 5-fold CV built in two stages: fold 1 = original 80/20 split, folds 2-5 = stratified chunks of the remaining 80%; seed reset to 0 at the start of every fold | Keeps the old results valid as fold 1; user said matching the old file is not required, I recommended keeping it (no runtime cost, one extra sentence in the thesis) and the user kept it |
-| D12 | Runs are deterministic (fixed seeds, no randomness in the search) | Same files every run on this setup; tiny float differences possible on other hardware or library versions |
+| still valid, average over steps 2–7 (`avg_pct_still_valid`) | 45.4% (std 9.7) | 43.9% (std 7.0) |
+| still valid at step 7 (`pct_valid_step7`) | 44.2% | 46.1% |
+| **malignant → benign, still valid at step 7** (mean of folds; pooled) | **23.7%**; 23.2% | **13.7%**; 13.0% |
+| benign → malignant, still valid at step 7 (mean of folds; pooled) | 56.4%; 56.6% | 64.6%; 64.8% |
+
+Pooled malignant → benign validity per step (2→7):
+- A: 20.3, 27.5, 24.6, 31.9, 24.6, 23.2
+- B: 27.5, 30.4, 31.9, 34.8, 26.1, 13.0
+
+**Interpretation (documented in 4.5.4):**
+- Overall, A and B don't differ, because the overall average hides the direction effect.
+- In both scenarios the models lean further towards malignant over time. That breaks malignant → benign counterfactuals and helps benign → malignant ones. This is the **direction effect**.
+- B adds about 10 points of extra damage to malignant → benign at step 7. The sign is consistent across folds: B is lower in 3 folds and equal in 2. That's about one std, so it's a tendency.
+- The timing follows the drift plan: A's damage happens at step 2, B's at steps 6–7.
+- About 55% of counterfactuals already break at step 2. They sit exactly on M_1's boundary (κ=0). The mean margin on M_1 was measured once at about 0.006 in probability, i.e. 50.3% vs 49.7%.
+- **Target for the extension:** malignant → benign counterfactuals under drift (13.7% still valid at step 7 in B). Always report validity **by direction**.
 
 ---
 
-## 7. Current state of `cem_prototype.py`
+## 7. Documentation map (`THESIS_documentation.txt`)
 
-Run: `python cem_prototype.py` (about 35-40 min, prints progress every 10 instances,
-writes 5 CSVs, ends with a cross-validation overview table).
-
-Module-level: seeds `torch.manual_seed(0)`, `np.random.seed(0)`;
-`CHANGE_THRESHOLD = 1e-6`; `N_FOLDS = 5`.
-
-Functions in order:
-
-- `load_raw_data()` -> `X, y, feature_names`.
-- `make_folds(y, n_folds=5, seed=0)` -> list of `(train_idx, test_idx)`. Fold 1 uses
-  `train_test_split(idx, test_size=1/5, random_state=0, stratify=y)`; folds 2-5 use
-  `StratifiedKFold(4, shuffle=True, random_state=0)` on the remaining rows; training
-  indices of folds 2-5 are `rest_idx[tr]` + fold 1's test rows.
-- `scale_split(X, y, train_idx, test_idx)` -> scaled float32 tensors + fitted scaler
-  (fit on that fold's training rows only).
-- `check_class_balance`, `balance_training_set` (random oversampling, `random_state=0`).
-- `Classifier` (30 -> 32 -> 16 -> 2, ReLU), `train_classifier`,
-  `evaluate_classifier_metrics` (prints table, returns dict with accuracy, precision,
-  recall, f1, support).
-- `AutoEncoder` (30 -> 16 -> 8 -> 16 -> 30), `train_autoencoder`.
-- `_predicted_class(clf, x)`.
-- `find_counterfactual(x0, clf, ae, t0, kappa=0.0, c=150.0, beta=1.5, gamma=0.2,
-  lr=0.02, n_iter=2500, prune_passes=3)`: delta starts at zero; each of n_iter steps
-  computes the four loss terms and one Adam step; after every step, if the class has
-  flipped, keep the delta with the smallest `beta*L1 + L2`; afterwards `_greedy_prune`
-  (up to 3 passes). Returns delta or `None`. A marked comment block shows where a drift
-  term would be added.
-- `evaluate_all_instances(X_test, y_test, clf, ae, scaler, feature_names, class_names,
-  **cf_kwargs)` -> `(summary_df, changes_df)`. Summary columns: `instance_idx`,
-  `true_label`, `found`, `new_predicted_class`, `proximity_l2`,
-  `sparsity_n_features`, `plausibility_ae_mse`. `changes_df`: one row per
-  (instance, changed feature) with `current`, `required`, `difference` in original units.
-- `combine_into_single_table(summary_df, changes_df, feature_names)`: pivots to
-  `<feature> | current/required/difference` columns and merges on `instance_idx`;
-  `new_predicted_class` and `sparsity_n_features` stored as nullable Int64.
-- `print_evaluation_summary(summary_df, class_names, predicted_classes)`: attempted /
-  found / failed, SEARCH SUCCESS RATE, success rate by predicted class, averages over
-  successful searches only.
-- `run_single_instance_demo(X_test, clf, ae, scaler, feature_names, class_names)`.
-- `run_fold(fold_no, n_folds, X, y, train_idx, test_idx, feature_names, class_names)`:
-  seed 0, scale, balance, train classifier + AE, demo, full search, summary, write
-  `counterfactual_results_fold<k>.csv` (`float_format="%.5f"`), return a stats dict
-  (fold, n_test, accuracy, malignant_recall, search_success_rate, mean_proximity_l2,
-  mean_sparsity, mean_plausibility).
-- `print_cv_overview(fold_stats)`: per-fold table, then mean and sample std.
-
-Known small issues (not fixed, none affect results):
-
-- The `find_counterfactual` docstring has a cut-off sentence ("...not record it as
-  proximity 0" with no period or reference).
-- `evaluate_all_instances` takes `class_names` but does not use it.
-- The demo repeats searches that the full run does again (deterministic, about 1 minute
-  of duplicated work per fold).
-- The original predicted class is not a CSV column; for found rows it is the opposite
-  of `new_predicted_class`.
-- `instance_idx` is the row position inside that fold's test set, not a row of the
-  original dataset; the same number in two fold files is a different patient.
+- **Chapters 1–2:** outline and template text (see the review findings in section 11).
+- **Chapter 3:** Phase 1.
+  - 3.4.3: hyperparameters, plus an honesty note that the values were not tuned
+  - 3.9.x: evaluation details (balancing, NaN rule, CV)
+  - 3.9.12: the baseline file layout and the supervisor's evaluation stance
+- **Chapter 4:**
+  - 4.1: definitions
+  - 4.2.1–4.2.11: the design, including **4.2.11 Shared chunk 1**
+  - 4.3: implementation
+  - 4.4: simulation results
+  - 4.5.1–4.5.7: the CF experiment (steps, columns, results, interpretation, caveats, overview file, earlier designs kept for the record)
+  - **4.6: "Extending the Loss Function (under discussion, nothing implemented)".** This is where the next work gets documented, probably as new subsections 4.6.x or a new 4.7.
+- The end of the file has placeholders for Chapters 5 and 6.
 
 ---
 
-## 8. Current state of `THESIS_documentation.txt`
+## 8. Tried and undone (don't reintroduce unless the user asks)
 
-About 3000 lines. Chapters:
-
-- Chapter 1 Introduction (1.1-1.5): built from the user's Master Thesis Scope.
-- Chapter 2 Background (2.1-2.4): explainability, CEM, drift types, robustness.
-- Chapter 3 Methodology Phase 1 (baseline CEM):
-  - 3.1 from scratch, 3.2 architecture, 3.3 loss, 3.4 optimisation (3.4.3
-    hyperparameters), 3.5 greedy pruning, 3.6 implementation details,
-    3.7 Results - example instance walkthrough (3.7.1-3.7.4),
-    3.8 Summary of Phase 1,
-    3.9 Evaluation Methodology Enhancements:
-    - 3.9.1 class balance, 3.9.2 resampling train only, 3.9.3 precision/recall/F1,
-      3.9.4 n_iter as sole stopping criterion, 3.9.5 before/after/difference table,
-      3.9.6 full test-set evaluation and output file (three versions),
-      3.9.7 choosing a demo instance, 3.9.8 scaling and reverse-scaling,
-      3.9.9 computation lifecycle (numbered steps 1-19),
-      3.9.10 interpreting the numbers (these are FOLD 1 numbers),
-      3.9.11 5-fold cross-validation (construction, outputs, results table,
-      interpretation bullets, caveats).
-- Chapter 4 Phase 2 drift-robust extension (4.1-4.8): a DESIGN written before any
-  experiment (ensemble strategies, boundary-distance metric, extended loss,
-  progressive lambda tuning, comparison). Not validated by any run.
-- Chapter 5 (results) and Chapter 6 (discussion) are NOT written (only a placeholder
-  note at the end of the file).
-
-Caveats about the documentation:
-
-- Chapter 4 has no measured results. Its "expected trade-offs" and sweet-spot values
-  are hypotheses. The line "For naturally robust instances: Zero additional cost" in
-  4.6.2 came from an earlier wrong interpretation (see section 10) and is unsupported.
-- The honest wording already in 3.4.3: hyperparameters are defaults, not tuned.
+- **The first drift-term attempt** (an ensemble term with λ=150, K=10) was discarded entirely by the user, who reverted to a commit. If an ensemble term is chosen now, design it fresh with the user.
+- **Linear B schedule (15% → 60%):** replaced by the convex one.
+- **Retraining each step from scratch:** replaced by warm start.
+- **Each scenario having its own chunk 1** (A flat 37%, B 10% → 90%): replaced by the shared chunk 1. Its results are kept in doc 4.5.7.
+- **Columns removed by the user:**
+  - In `drift_time_steps_overview.csv`: chunk_size, test_mean_p_malignant.
+  - In the overview and results files: mean_future_validity, share_valid_all_future, future_validity (a column), avg_n_found (moved into n_found), avg_pct_invalid, pct_still_valid_<direction>.
+- **Removed on 2026-11-19:**
+  - a robustness-profile file (sparsity of valid vs invalid counterfactuals, stability/switch columns)
+  - a long per-step validity file
+  - a validity summary file
+  - the `margin_m1` / `mean_margin_m1` columns, removed as if never added
+- **Rejected designs:** fewer chunks (5–6) and leaving training rows unused.
 
 ---
 
-## 9. Results so far (5-fold cross-validation, vanilla CEM, kappa = 0)
+## 9. Git state when this was written
 
-Per fold (each fold: about 455 training rows, 114 test rows; fold 5: 456 / 113):
-
-| fold | accuracy | malignant recall | success rate | mean L2 | mean sparsity | mean plausibility |
-|---|---|---|---|---|---|---|
-| 1 | 0.965 | 0.929 | 0.307 | 1.091 | 15.8 | 0.195 |
-| 2 | 0.982 | 1.000 | 0.281 | 1.042 | 14.4 | 0.168 |
-| 3 | 0.982 | 0.977 | 0.368 | 0.931 | 13.4 | 0.185 |
-| 4 | 0.965 | 0.929 | 0.281 | 0.899 | 10.4 | 0.240 |
-| 5 | 0.982 | 0.952 | 0.345 | 0.963 | 14.3 | 0.231 |
-| mean | 0.975 | 0.957 | 0.316 | 0.985 | 13.6 | 0.204 |
-| std | 0.010 | 0.031 | 0.039 | 0.079 | 2.0 | 0.031 |
-
-Averages over successful searches only; failed searches are NaN and never averaged.
-
-Pooled: 180 of 569 searches succeeded (31.6%). Direction of successes: 125 benign ->
-malignant, 55 malignant -> benign. Pooled means over successes: L2 0.983, sparsity
-13.7, plausibility 0.204; ranges L2 0.006-1.997, sparsity 2-22, plausibility
-0.022-2.795 (5 counterfactuals above 1).
-
-Success rate by the class the instance is moved away from:
-
-| fold | predicted malignant | predicted benign |
-|---|---|---|
-| 1 | 9/40 (22.5%) | 26/74 (35.1%) |
-| 2 | 11/45 (24.4%) | 21/69 (30.4%) |
-| 3 | 19/43 (44.2%) | 23/71 (32.4%) |
-| 4 | 9/40 (22.5%) | 23/74 (31.1%) |
-| 5 | 7/40 (17.5%) | 32/73 (43.8%) |
-| all | 55/208 (26.4%) | 125/361 (34.6%) |
-
-Other facts:
-
-- Autoencoder reconstruction MSE on test rows per fold: 0.279, 0.251, 0.280, 0.240, 0.213.
-  Per-fold counterfactual plausibility is below that in folds 1-3, equal in fold 4,
-  above in fold 5: counterfactuals are about as plausible as ordinary data on average.
-- Fold 1 demo: instance #19, 18 of 30 features changed, L2 1.333, plausibility 1.126
-  (one of the least plausible counterfactuals, not typical).
-- Class balance (fold 1): training 170 malignant / 285 benign (1.68:1), after
-  resampling 285/285; test 42/72.
-
-Interpretation caveats (already in the documentation): each fold is one model with seed
-0, folds overlap heavily, so the std is not a confidence interval.
+- **Last commit:** `afdd4a5 before-adding-clearner-design-same-chunk-model-comapred-for-both-scenrios`.
+- **Uncommitted (for the user to review or commit):** the shared-chunk-1 step.
+  - `drift_simulation.py`
+  - one comment line in `drift_cf_experiment.py`
+  - the regenerated `drift_time_steps_overview.csv`, `drift_cf_results.csv` and `cv_overview_phase2_drift.csv`
+  - Chapter 4 of the docs
+  - this `Handoff.md`
+- `cem_prototype.py` equals the last commit.
+- Check `git status` first. The user may have committed in the meantime.
 
 ---
 
-## 10. What failed, was wrong, or was corrected
+## 10. NEXT TASK: extend the loss function for drift robustness
 
-- **First Phase-2 prototype (since deleted) was wrong in two ways.**
-  1. The drift penalty was computed under `torch.no_grad()` / `.item()` and wrapped in
-     `torch.tensor(..., requires_grad=True)`, so no gradient reached `delta`: the drift
-     weight had no effect (identical results for every lambda).
-  2. I misread the metric: "drift robustness 0.0%" meant 0 of 10 ensemble models kept
-     the flipped class (fully fragile), but was reported as "excellent / 100% robust".
-  Any new drift implementation must keep the penalty inside the autograd graph
-  (no `.item()`, no `no_grad`, no numpy) and define the robustness metric clearly
-  (share of ensemble models whose prediction at the counterfactual is not the original
-  class; higher = better).
-- A full-test-set scan script timed out (too slow); long jobs now run asynchronously.
-- Wide `delta_<feature>` CSV: rejected (mostly zeros, differences only).
-- Two linked CSVs (summary + long changes): replaced by one merged file per fold.
-- 2-decimal "a -> b" printout hid small changes; replaced by current / required /
-  difference at 5 decimals.
-- Instance #0 has no counterfactual after class balancing; demo now walks to the first
-  malignant-predicted instance that has one.
-- Corrections made to earlier documentation text:
-  - removed claims that hyperparameters were "empirically tuned" / "enough for
-    convergence" (69% of instances hit the cap in fold 1);
-  - removed Phase-2 ensemble rows from the Phase-1 results table;
-  - removed the claim that counterfactual plausibility is expected to be worse than
-    ordinary data (not supported by the data);
-  - "42 malignant instances" corrected to malignant-PREDICTED instances;
-  - the balancing/boundary explanation is labelled a hypothesis.
+**Goal:** add a term (or a change) to CEM's objective so that counterfactuals created at step 1 stay valid on M_2..M_7. In particular, raise malignant → benign validity under drift (B), then measure the cost in success rate, L2, sparsity and plausibility.
 
----
+**Hard rules for any extension:**
+1. **No look-ahead.** The search at step 1 may use only what exists at step 1: chunk 1, M_1, the autoencoder and the scaler. M_2..M_7 and chunks 2–7 are the held-out "future", used **only for evaluation**.
+2. **The new term must stay in the autograd graph.** No `.item()`, `no_grad` or numpy inside it. This was the bug of the very first deleted prototype.
+3. **The new criterion must also go into the best-δ selection score and into `_greedy_prune`'s validity check.** Otherwise pruning pushes the counterfactual straight back onto M_1's boundary and undoes the term.
+4. **Weight 0 must reproduce vanilla CEM exactly.** Check that `drift_cf_results.csv` comes out byte-identical.
+5. **Don't change Phase 1 or the vanilla files.** Write new outputs with new names (e.g. a new `RUN_LABEL` / a `cv_overview_phase2_<method>.csv` with the same columns) so they can be compared with `cv_overview_phase2_drift.csv` column by column.
+6. **Evaluate both scenarios** on the same folds and the same pipeline, and report by direction.
 
-## 11. Open questions and hypotheses (not tested)
+**Options already discussed (doc 4.6 plus earlier chat; none implemented, the user and supervisor decide):**
+1. **Ensemble validity term:** `λ·(1/K)·Σ_k f_κ(M_k; x+δ)` over K "plausible next models" built only from step-1 data, e.g. bootstrap resamples of chunk 1, or continued training of M_1 with different seeds or perturbed data.
+2. **Worst-case version:** the max over the K models instead of the mean.
+3. **Margin:** a larger κ, or a data-derived or direction-aware margin. For example, use the expected prior-shift log-odds as the margin in logit units.
+4. **Trend extrapolation:** extrapolate the model from its recent changes (`ẑ = z_t + h(z_t − z_{t−1})`). This needs at least 2 past models, so counterfactuals would have to be created at step ≥ 2. That changes the experiment design.
 
-- Why is the search success rate only about 31%? Untested ideas: effect of class
-  balancing on the decision boundary (instance #0 succeeded with the unbalanced
-  classifier, fails with the balanced one); saturated softmax gradients; too few
-  iterations; weights `c`, `beta`, `lr`. A fair first test: run the full evaluation
-  with the un-resampled classifier and compare success rates. Do not tune quietly;
-  report it as a finding.
-- Why do malignant-predicted rows succeed less often (4 of 5 folds; fold 3 reversed)?
-- Hyperparameter sensitivity (c, beta, gamma, lr, n_iter, kappa) has never been studied.
-- `kappa` is in probability units here, not logit units as in the original paper; it
-  only enters the loss (validity of a candidate is a plain class flip), so with
-  kappa = 0 counterfactuals end up right at the decision boundary. This is directly
-  relevant to the sensitivity notion.
+**Important decision to raise with the user before implementing** (from the review, see 11.1): f_κ uses softmax **probabilities**. That makes the validity gradient vanish for confident instances, and it's the reason 2/3 of the searches fail. A margin or ensemble term written in probabilities saturates the same way. Options:
+- (a) Keep probabilities. The baseline stays valid, but the new term will be weak where M_1 is confident.
+- (b) Write the new term in **logits** and leave vanilla unchanged.
+- (c) Switch f_κ to logits everywhere. That's closer to the original CEM / Carlini–Wagner formulation (check the paper), but it's a documented baseline change and requires re-running Phase 1 and Phase 2 vanilla.
+
+**Suggested way to proceed:**
+1. Propose 1–2 concrete options with formulas, the parameters needed, the expected run time and the evaluation plan.
+2. Get the user's choice.
+3. Implement it in a new script, e.g. `drift_cf_robust.py`, that imports from the existing ones.
+4. Do the λ=0 identity check.
+5. Do a small parameter sweep (λ or κ) on the 5 folds.
+6. Write the overview with the same columns.
+7. Document it in Chapter 4.
 
 ---
 
-## 12. Housekeeping (action needed from the user)
+## 11. Review findings (full code and docs review, 2026-11-19; nothing changed yet; discuss with the user)
 
-- A later experiment step was tried and then discarded by the user. Do NOT redo it
-  unless asked. Its code and documentation edits were undone.
-- That step launched a background `python cem_prototype.py` that was still running in a
-  terminal when last checked (fold 3). The process runs the discarded code from memory
-  and keeps writing files named `counterfactual_results_vanilla_fold*.csv` and
-  `counterfactual_results_large_kappa_fold*.csv`. At the last check one such file
-  existed: `counterfactual_results_large_kappa_fold2.csv`.
-  Action: stop that terminal process (Ctrl+C) and delete those files. The accepted
-  results `counterfactual_results_fold1.csv` ... `fold5.csv` are not touched by it.
-- `THESIS_documentation.md` is an old copy; ignore or delete.
+### 11.1 Main finding: the search failures are fully explained by the softmax validity term
 
----
+I checked this read-only on the shared M_1, all 5 folds, 569 test rows:
+- **Every** search with M_1 confidence `p_t0 ≤ 0.9` succeeded (44 of 44).
+- **Every** search with `p_t0 > 0.999` failed (0 of 301).
+- In logits: all failures have a logit gap ≥ 4.5; all successes have a gap ≤ 5.8.
 
-## 13. Next step
+**Mechanism:** the gradient of `p_t0 − p_other` is proportional to p(1−p). For confident instances it's about 0, so `c·f_κ` (c=150) is weaker than the L1 pull (β=1.5) and δ stays near 0.
 
-No next step was agreed in this chat. Confirm with the user first. Context:
+**Implications:**
+- (a) The 66–68% failure rate is not random. It's a property of the probability-based f_κ. That supports the open hypothesis in doc 3.9.6 (balancing → more confident model → more failures).
+- (b) The counterfactuals that are found exist only for the less confident, near-boundary patients.
+- (c) This matters for any loss extension (section 10).
+- It isn't documented in the thesis file yet. Propose adding it, with the user's approval.
 
-- The user explicitly postponed Phase 2 earlier ("ignore data drift and phase 2 for
-  now, we will work on it later when I give a new prompt"). Phase 2 (the drift
-  extension) is the thesis's primary deliverable, so it is the natural next milestone.
-- If the user chooses Phase 2, suggested order (propose, then wait for confirmation at
-  each step):
-  1. Fix the definition of "drift" with the user/professor: simulate drift by
-     reorganising the real data (shuffle, custom fold splits, quantiles, gradual shift
-     of a real variable), and decide how "future models" are generated (seeds,
-     bootstrap, folds, shifted data).
-  2. Build the ensemble of retrained models per CV fold (train after everything else
-     that uses random numbers so vanilla results stay unchanged).
-  3. Implement a differentiable drift term inside the marked block in
-     `find_counterfactual` (see the failure in section 10).
-  4. Evaluate: validity of each counterfactual on held-out retrained models (the
-     metric the thesis needs), plus proximity / sparsity / plausibility trade-offs,
-     with the Phase-1 numbers in section 9 as the baseline.
-  5. Only then lambda tuning and the secondary notions (sensitivity, arbitrariness).
-- Documentation still to write: Chapters 5 and 6, and the results of whatever is built
-  next; keep the bullets-in-simple-language format.
-- Possible smaller follow-ups the user may want: investigate the low success rate
-  (section 11), tidy the small code issues (section 7).
+### 11.2 Smaller code observations (all OK or already documented; listed for awareness)
+
+- The selection score (`β·L1 + L2`) leaves out the AE term, while the loss includes it. This is documented in 3.9.9.
+- No feature-range constraint: 2 of 2464 changed values in Phase 1 are negative, and 5 are outside the dataset's min/max. Not documented. A possible caveat line.
+- This is not a strict "pertinent negative" in the paper's sense (the paper restricts perturbations). δ here is an unconstrained counterfactual in both directions. Worth one sentence in the thesis.
+- Whether the test row's own prediction changes under later models is not checked (already a caveat in 4.5.5).
+- `drift_cf_experiment.py` is stored with LF line endings, while the other files use CRLF (git warns). Harmless.
+
+### 11.3 Documentation issues in Chapters 1–3 (outline text from early on; not fixed)
+
+- **Line 3:** the title "Extending CEM with Drift-Awareness" doesn't match the official title.
+- **3.2.2:**
+  - "Target distribution: Balanced classes" is **wrong**: it's 37/63.
+  - "Data splitting: 80/20" is outdated; it's now 5-fold CV (3.9.11).
+- **3.1:** "We validate our implementation by reproducing original CEM results on Breast Cancer dataset" is **not done**. The original paper didn't use this dataset. Remove or rephrase.
+- **3.3.2:** "L1 … Differentiable" (it's not differentiable at 0), "Counts all non-zero changes" (it sums magnitudes, it doesn't count), and "Without sparsity: explodes into infinity" are inaccurate.
+- **3.3.2:** "f_κ … reward when prediction firmly flipped": with κ=0 nothing rewards going beyond the flip.
+- **3.4.1:** the pseudocode says "logits = classifier(x0+δ)" and uses the margin on logits, but the code uses softmax probabilities.
+- **3.3.3:** "validated on image datasets". The CEM paper also used tabular and fMRI data (check).
+- **1.3.3 / 2.4.3:** "None explicitly consider model drift" and "No existing work combines explainability with drift robustness. You are first…" are **false**. There is a literature on counterfactuals that stay valid under model changes, for example:
+  - Upadhyay et al. 2021 (ROAR)
+  - Rawal et al. 2020 (recourse under data and model shifts)
+  - Pawelczyk et al. (predictive multiplicity; probabilistically robust recourse)
+  - Black et al. 2022 (consistent counterfactuals)
+  - Dutta et al. 2022
+  - Hamman et al. 2023
+  - Jiang et al. 2023
+
+  Verify each before citing. These are also natural related-work and baseline references for the loss extension.
+- **2.3.1** defines data drift as covariate/feature shift, while the simulation is **label (prior) shift**. Add a sentence so the terms line up (4.2.2 already says label drift was chosen).
+
+Everything else checked out:
+- Chapter 3.9 and Chapter 4 match the code and the CSVs (numbers re-checked).
+- Folds, scaler and seeds are as described.
+- Determinism holds.
+- No look-ahead in the CF experiment: the search uses only M_1, the chunk-1 autoencoder and the chunk-1 scaler.

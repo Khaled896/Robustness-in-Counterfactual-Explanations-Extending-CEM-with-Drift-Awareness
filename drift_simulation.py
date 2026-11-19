@@ -15,14 +15,19 @@ Chapter 4):
     cumulative). It is NOT a new network: it starts from the weights of the
     step t-1 model and continues training (warm start), so the model keeps
     what it learned before.
+  - Chunk 1 is SHARED: the same rows (FIRST_CHUNK_SHARE malignant) in both
+    scenarios, so M_1, the scaler, the autoencoder and the counterfactuals
+    are identical in A and B, and any difference later is the drift alone.
   - Two scenarios, built by the same code and differing only in the planned
-    malignant share per chunk:
-      A_no_drift    -- every chunk has the fold's overall malignant share
-                       (control: only the amount of data grows)
-      B_label_drift -- malignant share rises along a convex (roughly
-                       exponential) curve, LABEL_SHARES_B: slowly at first,
-                       steeply in the last chunks. Within a class, rows are
-                       assigned at random, so P(x | y) stays the same and
+    malignant share of chunks 2..7:
+      A_no_drift    -- chunks 2..7 all have the same share (whatever is left
+                       of the fold's malignant rows after chunk 1, ~40%).
+                       Control: no gradual drift (one step from chunk 1's
+                       20% to ~40% at step 2, then stable)
+      B_label_drift -- malignant share of chunks 2..7 rises along a convex
+                       (roughly exponential) curve, LABEL_SHARES_B: slowly at
+                       first, steeply in the last chunks. Within a class, rows
+                       are assigned at random, so P(x | y) stays the same and
                        only P(y) drifts.
   - No class balancing for the time-step models: oversampling to 50/50
     would cancel the label drift being simulated.
@@ -44,28 +49,36 @@ from sklearn.preprocessing import StandardScaler
 from cem_prototype import load_raw_data, make_folds, train_classifier
 
 N_TIME_STEPS = 7
-# Planned malignant share of chunks 1..7 in scenario B. Convex instead of the
-# earlier linear 15% -> 60%; it averages 37.4%, the dataset's own share, so
-# every training row is still used exactly once.
-LABEL_SHARES_B = (0.10, 0.12, 0.16, 0.24, 0.40, 0.70, 0.90)
+# Malignant share of the shared chunk 1 (both scenarios). Below the dataset's
+# 37% so that chunks 2..7 keep ~40% on average and B has room to rise.
+FIRST_CHUNK_SHARE = 0.20
+# Planned malignant share of chunks 2..7 in scenario B (convex). Together with
+# chunk 1 it uses up the fold's malignant rows, so every training row is still
+# used exactly once.
+LABEL_SHARES_B = (0.20, 0.22, 0.26, 0.34, 0.55, 0.85)
 SCENARIOS = ("A_no_drift", "B_label_drift")
 MALIGNANT = 0
 
  
 def malignant_schedule(chunk_sizes, n_malignant, scenario):
-    """Number of malignant rows in every chunk. The planned shares are
-    rescaled so the counts add up to exactly the fold's malignant training
-    rows (no row is invented or dropped); rounding uses largest remainders."""
+    """Number of malignant rows in every chunk. Chunk 1 is the same in both
+    scenarios (FIRST_CHUNK_SHARE). For chunks 2..7 the planned shares are
+    rescaled so the counts add up to exactly the fold's remaining malignant
+    training rows (no row is invented or dropped); rounding uses largest
+    remainders."""
     sizes = np.asarray(chunk_sizes)
+    first = int(round(FIRST_CHUNK_SHARE * sizes[0]))
+    rest_sizes, rest_malignant = sizes[1:], n_malignant - first
     if scenario == "A_no_drift":
-        shares = np.full(len(sizes), n_malignant / sizes.sum())
+        shares = np.ones(len(rest_sizes))  # flat
     else:
         shares = np.asarray(LABEL_SHARES_B)
-    raw = shares * sizes
-    raw = raw * n_malignant / raw.sum()
-    counts = np.floor(raw).astype(int)
-    for i in np.argsort(raw - counts)[::-1][: n_malignant - counts.sum()]:
-        counts[i] += 1
+    raw = shares * rest_sizes
+    raw = raw * rest_malignant / raw.sum()
+    rest = np.floor(raw).astype(int)
+    for i in np.argsort(raw - rest)[::-1][: rest_malignant - rest.sum()]:
+        rest[i] += 1
+    counts = np.concatenate([[first], rest])
     assert counts.sum() == n_malignant and np.all(counts <= sizes)
     return counts
 
@@ -73,7 +86,9 @@ def malignant_schedule(chunk_sizes, n_malignant, scenario):
 def make_time_chunks(train_idx, y, scenario, n_steps=N_TIME_STEPS, seed=0):
     """Split one fold's training rows into `n_steps` disjoint chunks of
     (nearly) equal size, following the scenario's malignant schedule.
-    Returns a list of row-index arrays, chunk 1 first."""
+    Returns a list of row-index arrays, chunk 1 first. The row order does not
+    depend on the scenario and chunk 1 has the same malignant count in both,
+    so chunk 1 holds exactly the same rows in A and B."""
     rng = np.random.RandomState(seed)
     mal = rng.permutation(train_idx[y[train_idx] == MALIGNANT])
     ben = rng.permutation(train_idx[y[train_idx] != MALIGNANT])

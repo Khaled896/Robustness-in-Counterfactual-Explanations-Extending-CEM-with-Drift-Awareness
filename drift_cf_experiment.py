@@ -5,7 +5,8 @@ Vanilla CEM, unchanged (find_counterfactual from cem_prototype.py). For every
 fold and both scenarios of drift_simulation.py:
   1. Build the 7 time-step models M_1..M_7 exactly as in drift_simulation.py.
   2. Create one counterfactual per test row with M_1 and an autoencoder
-     trained on chunk 1 (only the data that exists at step 1).
+     trained on chunk 1 (only the data that exists at step 1). Chunk 1 is
+     shared, so these are identical in A and B.
   3. Check every counterfactual found on M_2..M_7: it is still valid on a
      model if that model does not predict the original class.
 
