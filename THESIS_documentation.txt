@@ -2918,6 +2918,113 @@ Options considered so far (to be decided with the supervisor):
    - Option 3, margin only: no ensemble, require a larger kappa (in logit
      units) so the counterfactual lands further past the boundary. Closest
      to the "sensitivity" notion; useful as a simple comparison method.
+   - Option 4, weighted past models (supervisor suggestion, under
+     discussion): instead of only the current model, use a weighted
+     combination of the predictions of the current and earlier models,
+     e.g. linear weights (most recent model highest, each step back
+     lower), over the last 1, 2, 3 or all past models.
+       * Consequence for the design: at step 1 there are no earlier models,
+         so the counterfactuals would have to be generated at a later step
+         (e.g. step 4) and evaluated on the models after it.
+       * Hypothesis (first thought): a plain average of PAST models lags
+         behind a drift that keeps going in one direction, so it would
+         mostly strengthen the direction that already survives
+         (benign -> malignant in B). Weights that extrapolate the trend
+         (e.g. 2 x newest - 1 x previous) would be needed for
+         malignant -> benign. NOT supported by the read-only check below
+         (averaging helped both directions).
+
+Decision: the new term is written in logits (user decision):
+   - The existing validity term f_kappa uses softmax probabilities (3.4).
+     For patients the model is very sure about, its gradient is almost
+     zero, which is why about two thirds of the searches fail.
+   - A new drift term written in probabilities would weaken in the same
+     way, so it is written in logits (the scores before softmax, as in the
+     original CEM paper).
+   - The existing terms stay as they are, so vanilla CEM (new weight = 0)
+     and all "before" numbers of 3.9 and 4.5 stay valid.
+   - Rejected alternatives: keep probabilities for the new term too (weak
+     where the model is confident); switch the whole validity term to
+     logits (closest to the paper, but changes the baseline and needs
+     Phase 1 and 2 re-run).
+
+Read-only check: combining past models (no project file changed):
+   - What: a throwaway script (outside the project) rebuilt M_1..M_7 of
+     every fold and scenario exactly as in drift_simulation.py and asked
+     two questions.
+   - Question 1, how does the boundary move from step to step?
+       * Measured on test rows near the boundary: the mean change of
+         logit(malignant) - logit(benign) from one model to the next
+         (+ = the new model leans more towards malignant).
+       * A: one jump at step 2 (+2.1, chunk 1's 20% -> ~40%), then the
+         sign alternates (-1.0, +0.6, +0.3, -0.8, +0.2): random wobble from
+         retraining, no trend.
+       * B: mostly positive (+0.5, +1.6, +0.8, -0.4, +3.6, +1.8), largest at
+         steps 6-7 (chunks with 55% and 85% malignant), but with a large
+         spread over folds (std 1.2-2.9) and no step-to-step persistence
+         (the correlation of consecutive changes goes from -0.94 to +0.34
+         over the folds).
+       * So in both scenarios the wobble is about as large as the trend.
+         The trend in B only becomes strong in the last two steps, which
+         cannot be seen in advance from steps 1-5.
+   - Question 2, would a counterfactual made against a combination of the
+     available models survive longer?
+       * Proxy for CEM (no CEM run): a straight-line counterfactual. The
+         test row is moved towards the nearest test row of the other class
+         until BOTH the current model M_t and the combination are flipped
+         (kappa = 0). It is then checked on the later models, as in 4.5.
+       * Made at every step t = 1..6 (rolling), with the models available
+         at that step only (no look-ahead). At step 1 only M_1 exists, so
+         every combination equals vanilla there.
+       * Combinations, all on logits: current model only (= vanilla);
+         equal mean of all available models; linear weights over all
+         available (newest highest); mean of the last 2 or 3; trend
+         extrapolation from the last 2 (2 x newest - previous) or the
+         last 3 (straight-line fit).
+   - Result (% still valid on M_7, mean over the generation steps 2-6 and
+     the 5 folds; extra distance compared with current model only):
+
+     scenario  direction     current  mean all  linear all  last 3  extrap 2
+     A         mal -> ben      45.7     57.7       56.1      57.1     54.2
+     A         ben -> mal      56.4     78.0       72.3      71.7     60.3
+     B         mal -> ben      31.3     41.3       39.5      41.0     40.8
+     B         ben -> mal      75.7     85.6       82.7      83.5     79.1
+     extra distance, mal->ben  -        +2%        +2%       +2%      +2-3%
+     extra distance, ben->mal  -        +10-11%    +7%       +8-9%    +2%
+
+   - What it shows (bullets to put in your own words):
+       * The equal mean of all available models was best or close to
+         best in every row, and it never did worse than the current model
+         at any generation step. It improves malignant -> benign in B
+         (the weak spot, 31% -> 41%) and also benign -> malignant (76% ->
+         86%), which is the supervisor's goal.
+       * More models in the combination helped more (mean of all > last 3
+         > last 2), which fits the wobble seen in question 1: averaging
+         cancels random retraining noise.
+       * Extrapolation was about as good as averaging for malignant ->
+         benign in B, but not better, and it helped benign -> malignant
+         much less. The 3-step fit was worse than the 2-step one
+         (extrapolation amplifies noise). So the idea "extrapolate for B,
+         average for A" is not supported here: averaging was at least as
+         good in both scenarios.
+       * Making the counterfactuals later is itself a big change: with the
+         current model only, malignant -> benign in A goes from 18% (made
+         at step 1) to about 45% (made at steps 2-6), because fewer and
+         more similar models follow. A new method must therefore always
+         be compared with vanilla made at the SAME step.
+   - Limits (important):
+       * It is a proxy: straight lines, no sparsity or plausibility terms,
+         no optimisation. At step 1 it reproduces the direction effect
+         (malignant -> benign about 18%, benign -> malignant about 75-79%)
+         but not the A vs B difference that real CEM shows (23.7 vs 13.7).
+       * Hypothesis (not tested): part of the gain may simply come from
+         landing slightly further past the boundary (+2% distance already
+         changes a lot, because the counterfactuals sit right on it). A
+         control with only a larger kappa at the same extra distance is
+         needed to show that combining models adds more than that.
+       * Small numbers: about 4-24 test rows near the boundary per fold
+         in question 1, about 38 malignant -> benign rows per fold and step
+         in question 2.
 
 Rules any option must follow:
    - The search at step t must never use chunks t+1..7 or the later

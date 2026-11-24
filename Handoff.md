@@ -263,10 +263,9 @@ Pooled malignant → benign validity per step (2→7):
 3. **Margin:** a larger κ, or a data-derived or direction-aware margin. For example, use the expected prior-shift log-odds as the margin in logit units.
 4. **Trend extrapolation:** extrapolate the model from its recent changes (`ẑ = z_t + h(z_t − z_{t−1})`). This needs at least 2 past models, so counterfactuals would have to be created at step ≥ 2. That changes the experiment design.
 
-**Important decision to raise with the user before implementing** (from the review, see 11.1): f_κ uses softmax **probabilities**. That makes the validity gradient vanish for confident instances, and it's the reason 2/3 of the searches fail. A margin or ensemble term written in probabilities saturates the same way. Options:
-- (a) Keep probabilities. The baseline stays valid, but the new term will be weak where M_1 is confident.
-- (b) Write the new term in **logits** and leave vanilla unchanged.
-- (c) Switch f_κ to logits everywhere. That's closer to the original CEM / Carlini–Wagner formulation (check the paper), but it's a documented baseline change and requires re-running Phase 1 and Phase 2 vanilla.
+5. **Weighted past models (supervisor suggestion, doc 4.6 option 4):** a weighted combination of the current and earlier models' predictions, e.g. linear weights (newest highest) over the last 1, 2, 3 or all models. Like option 4 above, it needs counterfactuals created at a later step. A read-only proxy check (doc 4.6, "Read-only check: combining past models") found that the equal mean of all available models was best in both scenarios and both directions (B mal→ben 31% → 41% on M_7, ben→mal 76% → 86%, +2–10% distance). Extrapolation was not better, and the boundary wobble from retraining is about as large as the drift trend. Still needed: a real CEM run, and a larger-κ control at equal distance.
+
+**DECIDED (user decision): (b), the new term is written in LOGITS and vanilla f_κ stays in probabilities.** Background (from the review, see 11.1): f_κ uses softmax **probabilities**. That makes the validity gradient vanish for confident instances, and it's the reason 2/3 of the searches fail. A term written in probabilities would saturate the same way. Rejected: (a) keep probabilities for the new term too; (c) switch f_κ to logits everywhere (baseline change, Phase 1 and 2 re-run).
 
 **Suggested way to proceed:**
 1. Propose 1–2 concrete options with formulas, the parameters needed, the expected run time and the evaluation plan.
