@@ -1,8 +1,8 @@
-scenario,fold,n_test,n_found,accuracy,malignant_recall,search_success_rate,mean_proximity_l2,mean_sparsity,mean_plausibility
-phase1_baseline,1,114,35,0.96491,0.92857,0.30702,1.09079,15.77143,0.19464
-phase1_baseline,2,114,32,0.98246,1.00000,0.28070,1.04198,14.37500,0.16772
-phase1_baseline,3,114,42,0.98246,0.97674,0.36842,0.93051,13.40476,0.18543
-phase1_baseline,4,114,32,0.96491,0.92857,0.28070,0.89922,10.37500,0.24027
-phase1_baseline,5,113,39,0.98230,0.95238,0.34513,0.96257,14.28205,0.23088
-phase1_baseline,mean,,36.00000,0.97541,0.95725,0.31639,0.98501,13.64165,0.20379
-phase1_baseline,std,,4.41588,0.00958,0.03113,0.03927,0.07948,2.01314,0.03077
+scenario,fold,n_test,n_found,accuracy,malignant_recall,mean_proximity_l2,mean_sparsity,mean_plausibility
+phase1_baseline,1,114,114,0.965,0.929,2.491,20.167,0.296
+phase1_baseline,2,114,114,0.982,1.000,2.481,18.868,0.281
+phase1_baseline,3,114,114,0.982,0.977,2.190,18.368,0.319
+phase1_baseline,4,114,114,0.965,0.929,2.439,17.421,0.331
+phase1_baseline,5,113,113,0.982,0.952,2.264,18.752,0.282
+phase1_baseline,mean,,113.800,0.975,0.957,2.373,18.715,0.302
+phase1_baseline,std,,0.447,0.010,0.031,0.137,0.991,0.022

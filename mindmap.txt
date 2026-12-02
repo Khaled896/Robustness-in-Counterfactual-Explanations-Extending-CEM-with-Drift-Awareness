@@ -1,0 +1,290 @@
+MIND MAP: THE TEMPORAL ENSEMBLE TERM (Phase 2, extending the CEM loss)
+"Making counterfactual explanations survive model retraining"
+State: 2026-11-29. Every decision in detail: THESIS_documentation.txt, 4.6 - 4.9.
+
+IN ONE SENTENCE
+   A counterfactual must convince not only today's model but the average of
+   all models so far. Then it stays valid much longer after retraining, in
+   both directions, for a small extra cost.
+
+WORDS USED (for colleagues)
+   counterfactual  "what would have to change so the model decides differently"
+                   (e.g. which measurements would make a malignant prediction benign)
+   CEM             the method that finds the smallest such change
+   M1 ... M7       the same model, retrained 7 times as new data arrives
+   valid on M7     the last model still gives the flipped decision
+   label drift     later data has more malignant cases (scenario B);
+                   scenario A has no label drift
+   logit           the model's raw score before it is turned into a probability
+   fold            one of 5 train/test splits; numbers are the mean of the 5
+
+================================================================================
+PART 1: THE MIND MAP
+================================================================================
+
+          [ Counterfactuals that survive retraining ]
+                              |
+  +---------+---------+-------+-------+---------+---------+---------+
+  |         |         |               |         |         |         |
+ 1.WHAT    2.THE     3.THE        4.QUESTIONS  5.THE    6.RESULTS 7.CONCLUSIONS
+ PROFESSOR PROBLEM   IDEA         & DECISIONS  EXPERI-  (tables)  LIMITS, NEXT
+ CARED                                         MENT
+ ABOUT
+
+1. WHAT THE PROFESSOR CARED ABOUT
+   |-- "The values increased in one direction and became disrupted more in
+   |    the other direction"
+   |     -> always report the two directions separately
+   |        (malignant -> benign and benign -> malignant)
+   |-- "Improve 13.65 while keeping 64.63"
+   |     -> malignant -> benign under label drift was the weak spot;
+   |        benign -> malignant must not get worse
+   |-- "Combine the predictions of the previous models, maybe weighted
+   |    (linear, the last 2 or 3)"
+   |     -> this became the new term; the weightings were tested (tables B, C)
+   '-- Honest evaluation
+         -> mean and std over 5 folds; failed searches never counted as 0;
+            the cv_overview files are the before/after baseline;
+            both scenarios through the same pipeline; a new method is always
+            compared with vanilla CEM made at the same step
+
+2. THE PROBLEM
+   |-- CEM finds the SMALLEST change that flips the model
+   |     -> the counterfactual lands right on the decision boundary
+   |-- The model is retrained (M1 -> M7), so the boundary moves
+   |     -> many counterfactuals stop being valid: they "expire"
+   '-- Malignant -> benign expires most, benign -> malignant survives better
+
+3. THE IDEA
+   |-- Convince the "jury": M1 ... Mt each vote, the AVERAGE vote must flip
+   '-- One extra term in the loss, everything else unchanged:
+         loss = vanilla CEM  +  lambda * max(average gap of M1..Mt, 0)
+         |-- gap of a model = score(original class) - score(other class)
+         |     > 0 means "not convinced yet"
+         |-- max(..., 0): the term stops pushing once the average is convinced
+         |-- plain average of all models so far  ("temporal_mean")
+         '-- lambda = 150 = c: the new push is as strong as the old one
+
+4. THE QUESTIONS WE HAD, AND WHAT WE DECIDED (in the order they came up)
+   |-- Q1  Does CEM use hard 0/1 labels, probabilities or logits?
+   |       -> "Did it flip?" uses the hard label; the push uses scores.
+   |          Our first version used probabilities; the CEM paper uses logits.
+   |-- Q2  Average or extrapolate the trend? Linear weights? Last 2 or 3?
+   |       -> Quick check before any code (table B): the plain average of ALL
+   |          available models was best; linear and last-3 were close;
+   |          extrapolating was worse. More models = better (averaging cancels
+   |          the random wobble of retraining).
+   |-- Q3  At step 1 there are no earlier models. What then?
+   |       -> Make counterfactuals at steps 2, 4 and 6 with only the models and
+   |          data that exist then (no peeking), check them on the later models
+   |          up to M7, and compare with vanilla made at the same step.
+   |-- Q4  Which weights in the real runs? rho = 1 (all equal), 0.5 (each step
+   |       back counts half), 0 (today only)
+   |       -> rho 1 > rho 0.5 > rho 0 everywhere (table C). Kept rho = 1.
+   |-- Q5  Why did the new method find a counterfactual for EVERY patient
+   |       (~114 per fold) while vanilla found only 8-16%?
+   |       -> The old push was in probabilities, which go flat when the model is
+   |          very sure (99.9999%), so the search gave up. The new term was in
+   |          logits, which never go flat. So the first run compared DIFFERENT
+   |          patients.
+   |-- Q6  How do we keep everything consistent?
+   |       -> (a) all probabilities: few counterfactuals, noisy
+   |          (b) mixed: not consistent (the first run)
+   |          (c) all logits, as in the CEM paper  <- CHOSEN; everything re-run
+   |-- Q7  Did that change the old results?
+   |       -> No: for patients the old version found, the counterfactuals are
+   |          the same. The new averages also include the "hard" patients that
+   |          were skipped before, so the reference numbers moved (table A).
+   |-- Q8  Vanilla vs rho = 0, aren't they the same?
+   |       -> In logits, yes: rho = 0 is vanilla pushing twice as hard, with the
+   |          same results. So pushing harder alone does not help; the past
+   |          models do. rho = 0 was then removed.
+   |-- Q9  What is lambda and why 150?
+   |       -> The weight of the new term, chosen so both pushes are equally
+   |          strong (it was 75 while the old push was in probabilities).
+   '-- Q10 Is the gain only because the counterfactual lands a bit further away?
+           -> Still open. Round 2 is a "larger margin" control at the same
+              extra distance. Postponed, not ignored.
+
+5. THE EXPERIMENT
+   |-- Breast Cancer Wisconsin, 569 patients, 5 folds (~114 test patients each)
+   |-- Scenario A: no label drift. Scenario B: label drift (malignant share of
+   |   the new data: 20% at first, 55% at step 6, 85% at step 7)
+   |-- 7 models M1 ... M7, each retrained on all data so far
+   |-- Counterfactuals made at step 2, 4 or 6, checked on the later models
+   '-- 2 methods: vanilla CEM vs temporal_mean (same settings otherwise)
+
+6. THE RESULTS: KEY TABLES (% of counterfactuals still valid on M7,
+   mean of 5 folds; gain = temporal_mean minus vanilla, in points)
+
+   TABLE A. The professor's reference: vanilla made at step 1
+                                  malignant -> benign   benign -> malignant
+     B (label drift), before        13.65                 64.63
+     B (label drift), now           19.4                  78.1
+     A (no label drift), before     23.7                  56.4
+     A (no label drift), now        23.5                  73.2
+     ("before" = probabilities: only 1 in 3 patients got a counterfactual;
+      "now" = logits: every patient gets one, the hard ones included)
+
+   TABLE B. Quick check before coding: which way of combining the models?
+            (simple straight-line counterfactuals, mean of steps 2-6)
+                          today only  mean of all  linear  last 3  trend
+     B mal -> ben           31.3        41.3        39.5    41.0    40.8
+     B ben -> mal           75.7        85.6        82.7    83.5    79.1
+     A mal -> ben           45.7        57.7        56.1    57.1    54.2
+     A ben -> mal           56.4        78.0        72.3    71.7    60.3
+
+   TABLE C. Weights in the real CEM run (B, made at step 6, first run)
+                          rho 0 (today only)  rho 0.5  rho 1 (mean of all)
+     mal -> ben               29.3              39.6       53.8
+     ben -> mal               63.9              83.1       88.4
+
+   TABLE D. MAIN RESULT, B (label drift): vanilla vs temporal_mean
+     made at   method          mal -> ben   gain    ben -> mal   gain
+     step 1    vanilla           19.4        -        78.1        -
+     step 2    vanilla           28.3                 77.4
+               temporal_mean     31.4       +3.1      81.6       +4.2
+     step 4    vanilla           37.0                 78.2
+               temporal_mean     44.1       +7.1      85.0       +6.8
+     step 6    vanilla           29.8                 63.9
+               temporal_mean     53.8      +24.0      88.9      +24.9
+
+   TABLE E. A (no label drift): vanilla vs temporal_mean
+     made at   method          mal -> ben   gain    ben -> mal   gain
+     step 1    vanilla           23.5        -        73.2        -
+     step 2    vanilla           41.1                 57.1
+               temporal_mean     46.4       +5.3      73.8      +16.8
+     step 4    vanilla           36.4                 48.3
+               temporal_mean     51.7      +15.3      69.5      +21.2
+     step 6    vanilla           38.5                 42.9
+               temporal_mean     61.0      +22.5      75.8      +32.9
+
+   TABLE F. The price (mean of 5 folds, vanilla -> temporal_mean)
+     scenario  step   size of change (L2)   features changed   realism (AE error)
+     A         2      2.53 -> 2.67 (+6%)     15.2 -> 16.3       0.40 -> 0.40
+     A         4      2.28 -> 2.45 (+7%)     13.9 -> 15.3       0.36 -> 0.36
+     A         6      2.15 -> 2.33 (+9%)     14.0 -> 15.5       0.34 -> 0.35
+     B         2      2.61 -> 2.69 (+3%)     16.0 -> 16.8       0.38 -> 0.38
+     B         4      2.38 -> 2.54 (+7%)     15.0 -> 16.1       0.34 -> 0.34
+     B         6      2.16 -> 2.42 (+12%)    13.8 -> 15.8       0.33 -> 0.33
+
+   TABLE G. How reliable?
+     - temporal_mean beat vanilla in 52 of 60 fold comparisons (4 ties, 4 losses)
+       (3 steps x 2 scenarios x 2 directions x 5 folds)
+     - spread over folds (std), malignant -> benign: 9-27 points
+
+7. CONCLUSIONS, INSIGHTS, LIMITS, NEXT STEP
+   |-- Writing the push in logits fixed the "giving up": every patient now
+   |   gets a counterfactual, and the old counterfactuals did not change
+   |-- Convincing the whole jury makes counterfactuals last longer:
+   |   both directions, both scenarios, every step (tables D, E)
+   |-- More models in the jury = bigger gain: +3, +7, +24 points
+   |   (B, malignant -> benign, steps 2, 4, 6)
+   |-- The professor's goal is met: malignant -> benign goes up under drift,
+   |   and benign -> malignant goes up too (it does not get worse)
+   |-- A plain average beats weighted versions and trend extrapolation
+   |   (tables B, C): the older models still matter (likely reason: every
+   |   later model is still trained on the old data too)
+   |-- Pushing harder alone does nothing; the past models are what helps
+   |-- The price is small: 3-12% larger change, 1-2 more features, same realism
+   |-- The first (mixed) run and the clean run gave the same picture, so the
+   |   conclusion is robust
+   |-- Still true: malignant -> benign stays the weaker direction
+   |-- Limits: big spread between folds; step 6 is checked on M7 only;
+   |   settings were not tuned
+   '-- NEXT: round 2. Today's model with a larger margin (kappa) at the same
+       extra distance. If the jury still wins, the gain comes from the past
+       models, not just from the distance.
+
+================================================================================
+PART 2: WHERE TO FIND WHAT
+================================================================================
+
+   summary.csv                    one row per run (mean of 5 folds). Columns:
+                                    phase, scenario, gen_step (step it was made),
+                                    method (vanilla / temporal_mean), n_found,
+                                    accuracy, malignant_recall, mean_proximity_l2,
+                                    mean_sparsity, mean_plausibility,
+                                    pct_valid_step7, and per direction: n_found,
+                                    pct_valid_step7, gain_vs_vanilla (points)
+   cv_overview_phase2_temporal_step2/4/6.csv   per fold + mean + std, per step
+   drift_cf_temporal_results.csv  one row per patient, method and step
+   cv_overview_phase1_baseline.csv  Phase 1 baseline (no drift)
+   cv_overview_phase2_drift.csv     vanilla made at step 1 (table A, "now")
+   THESIS_documentation.txt         4.6 options, 4.7 first (mixed) run,
+                                    4.8 switch to logits, 4.9 clean-up
+
+================================================================================
+PART 3: THE PRESENTATION (about 4-5 minutes), as a thought-process flow
+================================================================================
+
+STEP 1. The problem (30 s)
+   Show: table A, the "now" row for B (19.4% vs 78.1%).
+   Say:  "A counterfactual tells a patient what would have to change for the
+          model to decide differently. CEM finds the smallest such change, so
+          the counterfactual sits right on the model's decision line. When the
+          model is retrained with new data, that line moves, and the
+          explanation expires. Under label drift, only about one in five
+          malignant-to-benign explanations is still valid on the last model.
+          That is the number we want to raise, without losing the other
+          direction."
+
+STEP 2. The idea (30 s)
+   Show: the loss with the one extra term.
+   Say:  "Your suggestion was to combine the predictions of the earlier
+          models. So the counterfactual must convince not only today's model,
+          but the average of all models so far, like a jury. We add one term
+          that pushes until the jury's average is convinced, and then stops.
+          It pushes as hard as the existing term."
+
+STEP 3. Checking the idea before writing code (30 s)
+   Show: table B.
+   Say:  "Before coding, we checked the options you mentioned: linear weights,
+          the last 2 or 3 models, or extrapolating the trend. The plain average
+          of all available models was best in every row. Linear weights and
+          the last 3 were close; the trend was worse. The real CEM run later
+          agreed (table C)."
+
+STEP 4. The experiment (30 s)
+   Show: "M1 ... M7, made at steps 2, 4, 6, checked on M7".
+   Say:  "At step 1 there are no earlier models, so we make counterfactuals at
+          steps 2, 4 and 6, using only what exists at that moment, and check
+          them on the later models up to M7. Always against vanilla made at the
+          same step. Two scenarios: with and without label drift. Five folds."
+
+STEP 5. A surprise, and how we fixed it (45 s)
+   Show: "vanilla 8-16% found -> 100% after the switch".
+   Say:  "First surprise: vanilla found a counterfactual for only 8-16% of the
+          patients. Its push used probabilities, which go flat when the model
+          is very sure, so it gave up. The new term used raw scores, logits,
+          and found everyone, so we were comparing different patients. To be
+          consistent, we switched everything to logits, as in the original CEM
+          paper, and re-ran everything. The old counterfactuals stayed the
+          same; we simply stopped skipping the hard patients. That is why your
+          reference moved from 13.65 to 19.4. We also checked that only
+          pushing harder does nothing."
+
+STEP 6. The results (60 s)
+   Show: table D (and table E).
+   Say:  "With the jury, explanations last longer everywhere: both directions,
+          both scenarios, every step. Under label drift, made at step 6,
+          malignant to benign goes from 30% to 54%, and benign to malignant
+          from 64% to 89%, so your second number goes up as well. The more
+          models in the jury, the bigger the gain: plus 3, plus 7, plus 24
+          points. It won 52 of 60 fold comparisons."
+
+STEP 7. The price (20 s)
+   Show: table F.
+   Say:  "The counterfactual changes a bit more, 3 to 12% more distance and
+          one or two more features, and it is just as realistic."
+
+STEP 8. Conclusion and next step (30 s)
+   Show: the conclusions (section 7).
+   Say:  "So: logits fixed the giving up, the jury makes explanations last
+          longer, and your goal is met in both directions. Two honest limits:
+          the folds vary a lot, and the jury also lands a bit further from the
+          line. Round 2 tests that: today's model with a larger margin at the
+          same distance. If the jury still wins, the gain really comes from
+          the past models."
+
+   Total: about 4.5 minutes.

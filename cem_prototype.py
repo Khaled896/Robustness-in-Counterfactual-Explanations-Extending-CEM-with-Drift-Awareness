@@ -17,7 +17,12 @@ paper's structure:
              + ||delta||_2^2              <- proximity term
              + gamma * ||AE(x+delta) - (x+delta)||_2^2   <- plausibility term
 
-    f_kappa(x, delta) = max( p_t0(x+delta) - max_{i != t0} p_i(x+delta), -kappa )
+    f_kappa(x, delta) = max( z_t0(x+delta) - max_{i != t0} z_i(x+delta), -kappa )
+
+    z = the classifier's logits (the scores before softmax), as in the paper.
+    Earlier versions used softmax probabilities here; their gradient is almost
+    zero for rows the model is very sure about, so most searches failed
+    (THESIS_documentation.txt, 4.8).
 
 Optimization: plain Adam on the *entire* combined loss (all four terms
 together), which is a common, simpler stand-in for the paper's FISTA
@@ -43,10 +48,11 @@ counterfactuals found here may still involve a moderate number of features
 rather than just one or two. Datasets with less redundant features (credit
 or income data, for instance) typically show cleaner sparsity.
 
-WHERE TO ADD THE DRIFT TERM LATER:
-  See the clearly marked block inside `find_counterfactual()`. A drift
-  penalty just needs to (a) be differentiable w.r.t. `delta`, and (b) get
-  added into `total_loss` alongside the existing terms, with its own weight.
+THE DRIFT TERM (Phase 2):
+  `find_counterfactual(..., drift_term=...)` adds an optional penalty to
+  `total_loss` and an extra validity criterion to the best-delta selection
+  and the pruning. The default (None) is vanilla CEM, unchanged. The term
+  itself lives in drift_cf_temporal.py.
 
 EVALUATION METHODOLOGY ADDITIONS (class balance, metrics, resampling, full
 test-set run): full reasoning is in THESIS_documentation.txt, Chapter 3. In
@@ -100,6 +106,11 @@ CHANGE_THRESHOLD = 1e-6
 # later use datasets German Credit, HELOC, or Adult yourself
 
 N_FOLDS = 5
+
+# Number format of every CSV file the project writes: calculated values with
+# 3 decimals; whole numbers (folds, counts, indices, 0/1 flags) stay whole
+# because they are stored as integers (user decision, documentation 4.9.4).
+CSV_FLOAT_FORMAT = "%.3f"
 
 # Label for THIS run, used only in the filename of the saved cross-validation
 # overview (see print_cv_overview). Change this before running a different
@@ -281,9 +292,15 @@ def _predicted_class(clf, x):
         return int(torch.argmax(clf(x.unsqueeze(0)), dim=1).item())
 
 
+def _is_valid(clf, x, t0, drift_term=None):
+    """A counterfactual is valid if the classifier no longer predicts t0 and,
+    when a drift term is used, that term's own criterion holds as well."""
+    return _predicted_class(clf, x) != t0 and (drift_term is None or drift_term.satisfied(x))
+
+
 def find_counterfactual(
     x0, clf, ae, t0, kappa=0.0, c=150.0, beta=1.5, gamma=0.2,
-    lr=0.02, n_iter=2500, prune_passes=3,
+    lr=0.02, n_iter=2500, prune_passes=3, drift_term=None,
 ):
     """
     Find the smallest, sparsest, most plausible perturbation `delta` to `x0`
@@ -299,6 +316,11 @@ def find_counterfactual(
 
     Returns delta (a tensor), or None if no valid counterfactual was found
     within n_iter iterations.
+
+    drift_term (optional, Phase 2): an object with .loss(x) (a weighted,
+    differentiable penalty added to the total loss) and .satisfied(x) (an
+    extra validity criterion used in the best-delta selection and in the
+    pruning). None (the default) is vanilla CEM, unchanged.
     """
     delta = torch.zeros_like(x0, requires_grad=True)
     optimizer = torch.optim.Adam([delta], lr=lr)
@@ -307,11 +329,12 @@ def find_counterfactual(
     for _ in range(n_iter):
         optimizer.zero_grad()
         x_pert = x0 + delta # original data plus the current perturbation. Fed into the classifier each step.
-        probs = torch.softmax(clf(x_pert.unsqueeze(0)), dim=1).squeeze(0)
-        other_idx = [i for i in range(probs.shape[0]) if i != t0]
-        other_max = torch.max(probs[other_idx])#the "competing" class's probability (benign, in this case).
-        f_score = torch.clamp(probs[t0] - other_max, min=-kappa)  # validity term
-        #probs[t0] - other_max = (probability of malignant) − (probability of benign).
+        logits = clf(x_pert.unsqueeze(0)).squeeze(0)  # scores before softmax, as in the CEM paper
+        other_idx = [i for i in range(logits.shape[0]) if i != t0]
+        other_max = torch.max(logits[other_idx])  # the score of the "competing" class
+        f_score = torch.clamp(logits[t0] - other_max, min=-kappa)  # validity term
+        # logits[t0] - other_max > 0: the model still predicts t0. Logits, not
+        # probabilities, because the softmax gradient vanishes for confident rows (doc 4.8).
         l1_term = torch.sum(torch.abs(delta))  # sparsity term, sum of |change| across all 30 features
         l2_term = torch.sum(delta ** 2)  # proximity term, sum of squared change across all 30 features
 
@@ -319,14 +342,14 @@ def find_counterfactual(
         ae_term = torch.sum((x_pert - recon) ** 2)  # plausibility term
 
         total_loss = c * f_score + beta * l1_term + l2_term + gamma * ae_term
-        # >>> A drift-robustness term would be added here, e.g.:
-        # total_loss = total_loss + lam_drift * drift_penalty(x_pert, model_ensemble, t0)
+        if drift_term is not None:  # drift-robustness term (Phase 2, drift_cf_temporal.py)
+            total_loss = total_loss + drift_term.loss(x_pert)
 
         total_loss.backward()
         optimizer.step()
 
         with torch.no_grad():
-            if _predicted_class(clf, x0 + delta) != t0:
+            if _is_valid(clf, x0 + delta, t0, drift_term):
                 objective = beta * torch.sum(torch.abs(delta)).item() + torch.sum(delta ** 2).item()
                 if objective < best_score:
                     best_score = objective
@@ -335,10 +358,10 @@ def find_counterfactual(
     if best_delta is None:
         return None
 
-    return _greedy_prune(x0, best_delta, clf, t0, passes=prune_passes)
+    return _greedy_prune(x0, best_delta, clf, t0, passes=prune_passes, drift_term=drift_term)
 
 
-def _greedy_prune(x0, delta, clf, t0, passes=3):
+def _greedy_prune(x0, delta, clf, t0, passes=3, drift_term=None):
     """Zero out the smallest changes one at a time, keeping each zero only
     if the counterfactual is still valid. Repeats a few passes since
     removing one feature can make another one prunable too."""
@@ -351,7 +374,7 @@ def _greedy_prune(x0, delta, clf, t0, passes=3):
                 continue
             trial = delta.clone()
             trial[i] = 0.0
-            if _predicted_class(clf, x0 + trial) != t0:
+            if _is_valid(clf, x0 + trial, t0, drift_term):
                 delta = trial
                 changed_any = True
         if not changed_any:
@@ -614,7 +637,7 @@ def run_fold(fold_no, n_folds, X, y, train_idx, test_idx, feature_names, class_n
 
     results_df = combine_into_single_table(summary_df, changes_df, feature_names)
     out_path = f"counterfactual_results_fold{fold_no}.csv"
-    results_df.to_csv(out_path, index=False, float_format="%.5f")
+    results_df.to_csv(out_path, index=False, float_format=CSV_FLOAT_FORMAT)
     print(f"\nSaved: {out_path} ({len(results_df)} rows x {results_df.shape[1]} columns)")
 
     found_df = summary_df[summary_df["found"]]
@@ -624,7 +647,6 @@ def run_fold(fold_no, n_folds, X, y, train_idx, test_idx, feature_names, class_n
         "n_found": len(found_df),
         "accuracy": clf_metrics["accuracy"],
         "malignant_recall": clf_metrics["recall"][0],
-        "search_success_rate": len(found_df) / len(summary_df),
         "mean_proximity_l2": found_df["proximity_l2"].mean(),
         "mean_sparsity": found_df["sparsity_n_features"].mean(),
         "mean_plausibility": found_df["plausibility_ae_mse"].mean(),
@@ -635,37 +657,42 @@ def run_fold(fold_no, n_folds, X, y, train_idx, test_idx, feature_names, class_n
 # the drift runs can be compared column by column.
 OVERVIEW_COLUMNS = [
     "scenario", "fold", "n_test", "n_found", "accuracy", "malignant_recall",
-    "search_success_rate", "mean_proximity_l2", "mean_sparsity", "mean_plausibility",
+    "mean_proximity_l2", "mean_sparsity", "mean_plausibility",
 ]
 OVERVIEW_COUNT_COLUMNS = ["n_test", "n_found"]
 
 
-def save_cv_overview(per_fold, out_path, summary_only=(), summarized_counts=()):
-    """Write one row per (scenario, fold), followed by a mean and a sample-std
-    row per scenario. Columns beyond OVERVIEW_COLUMNS are added after them.
+def save_cv_overview(per_fold, out_path, summary_only=(), summarized_counts=(),
+                     group_cols=("scenario",)):
+    """Write one row per (group, fold), followed by a mean and a sample-std
+    row per group. A group is a scenario by default; `group_cols` can add
+    more (e.g. the method), and those columns come first in the file.
+    Columns beyond OVERVIEW_COLUMNS are added after them.
     Blank, never 0, for what does not apply: the counts in the mean and std
     rows (except the `summarized_counts`, which get their mean and std there),
     and the `summary_only` columns in the per-fold rows. Returns the written
     table."""
-    columns = OVERVIEW_COLUMNS + [c for c in per_fold.columns if c not in OVERVIEW_COLUMNS]
+    group_cols = list(group_cols)
+    columns = list(dict.fromkeys(group_cols + OVERVIEW_COLUMNS + list(per_fold.columns)))
     count_cols = list(dict.fromkeys(OVERVIEW_COUNT_COLUMNS + list(summarized_counts)))
     metric_cols = [c for c in per_fold.columns
-                   if c not in ("scenario", "fold", *count_cols)] + list(summarized_counts)
+                   if c not in ("scenario", "fold", *group_cols, *count_cols)] + list(summarized_counts)
     blocks = []
-    for scenario, part in per_fold.groupby("scenario", sort=False):
+    for key, part in per_fold.groupby(group_cols, sort=False):
+        key = key if isinstance(key, tuple) else (key,)
         summary = part[metric_cols].agg(["mean", "std"])
         blocks += [
             part.drop(columns=list(summary_only)),
-            summary.rename_axis("fold").reset_index().assign(scenario=scenario),
+            summary.rename_axis("fold").reset_index().assign(**dict(zip(group_cols, key))),
         ]
     table = pd.concat(blocks, ignore_index=True).reindex(columns=columns)
     is_summary = table["fold"].isin(["mean", "std"])
     for col in count_cols:  # NaN forces float; Int64 keeps 114 instead of 114.00000
         counts = table[col].where(~is_summary).astype("Int64").astype(object)
-        if col in summarized_counts:  # whole numbers per fold, 5 decimals for mean and std
-            counts = counts.where(~is_summary, table[col].map("{:.5f}".format))
+        if col in summarized_counts:  # whole numbers per fold, CSV_FLOAT_FORMAT for mean and std
+            counts = counts.where(~is_summary, table[col].map(lambda v: CSV_FLOAT_FORMAT % v))
         table[col] = counts
-    table.to_csv(out_path, index=False, float_format="%.5f")
+    table.to_csv(out_path, index=False, float_format=CSV_FLOAT_FORMAT)
     return table
 
 

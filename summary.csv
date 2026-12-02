@@ -1,0 +1,16 @@
+phase,scenario,gen_step,method,n_found,accuracy,malignant_recall,mean_proximity_l2,mean_sparsity,mean_plausibility,pct_valid_step7,n_found_mal_to_ben,pct_valid_step7_mal_to_ben,gain_vs_vanilla_mal_to_ben,n_found_ben_to_mal,pct_valid_step7_ben_to_mal,gain_vs_vanilla_ben_to_mal
+1_baseline,,,vanilla,113.800,0.975,0.957,2.373,18.715,0.302,,,,,,,
+2_drift,A_No_label_Drift,1,vanilla,113.800,0.951,0.882,2.713,17.562,0.400,56.778,38.000,23.469,,75.800,73.155,
+2_temporal,A_No_label_Drift,2,vanilla,113.800,0.963,0.934,2.526,15.192,0.398,51.320,41.000,41.084,,72.800,57.051,
+2_temporal,A_No_label_Drift,2,temporal_mean,113.800,0.963,0.934,2.666,16.252,0.396,63.793,41.000,46.393,5.309,72.800,73.822,16.771
+2_temporal,A_No_label_Drift,4,vanilla,113.800,0.963,0.934,2.278,13.906,0.358,43.748,41.000,36.400,,72.800,48.295,
+2_temporal,A_No_label_Drift,4,temporal_mean,113.800,0.963,0.934,2.448,15.277,0.356,62.930,41.000,51.686,15.286,72.800,69.521,21.226
+2_temporal,A_No_label_Drift,6,vanilla,113.800,0.968,0.939,2.148,13.985,0.343,41.253,40.800,38.480,,73.000,42.891,
+2_temporal,A_No_label_Drift,6,temporal_mean,113.800,0.968,0.939,2.335,15.470,0.347,70.307,40.800,60.995,22.515,73.000,75.807,32.916
+2_drift,B_label_drift,1,vanilla,113.800,0.951,0.882,2.713,17.562,0.400,58.534,38.000,19.370,,75.800,78.137,
+2_temporal,B_label_drift,2,vanilla,113.800,0.947,0.887,2.605,16.028,0.381,60.814,38.800,28.319,,75.000,77.352,
+2_temporal,B_label_drift,2,temporal_mean,113.800,0.947,0.887,2.692,16.803,0.379,64.506,38.800,31.372,3.053,75.000,81.564,4.212
+2_temporal,B_label_drift,4,vanilla,113.800,0.965,0.929,2.381,14.969,0.338,63.649,40.400,37.023,,73.400,78.242,
+2_temporal,B_label_drift,4,temporal_mean,113.800,0.965,0.929,2.545,16.141,0.338,70.486,40.400,44.093,7.070,73.400,85.039,6.797
+2_temporal,B_label_drift,6,vanilla,113.800,0.965,0.939,2.157,13.757,0.331,51.470,41.200,29.780,,72.600,63.933,
+2_temporal,B_label_drift,6,temporal_mean,113.800,0.965,0.939,2.416,15.759,0.332,75.931,41.200,53.829,24.049,72.600,88.873,24.940

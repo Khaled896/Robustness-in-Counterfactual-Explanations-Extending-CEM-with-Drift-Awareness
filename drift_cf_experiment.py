@@ -26,7 +26,7 @@ import torch
 from sklearn.preprocessing import StandardScaler
 
 from cem_prototype import (
-    CHANGE_THRESHOLD, N_FOLDS, _predicted_class, find_counterfactual,
+    CHANGE_THRESHOLD, CSV_FLOAT_FORMAT, N_FOLDS, _predicted_class, find_counterfactual,
     load_raw_data, make_folds, save_cv_overview, train_autoencoder,
 )
 from drift_simulation import (
@@ -129,14 +129,18 @@ def print_results(df):
     ).to_string(float_format=fmt))
 
 
-def fold_overview(df):
+def fold_overview(df, future_steps=FUTURE_STEPS):
     """One row per (scenario, fold) for save_cv_overview. accuracy and
-    malignant_recall belong to M_1, the model being explained."""
+    malignant_recall belong to the model being explained (M_1 here).
+    `future_steps`: the later models the counterfactuals are checked on
+    (drift_cf_temporal.py makes them at a later step, so fewer follow);
+    pct_valid_step columns of other steps stay blank."""
+    future_cols = [f"valid_step{s}" for s in future_steps]
     rows = []
     for (scenario, fold), part in df.groupby(["scenario", "fold"], sort=False):
         found = part[part["found"]]
         malignant = part[part["true_label"] == MALIGNANT]
-        n_still_valid = found[VALID_COLS].sum().mean()  # averaged over the later models
+        n_still_valid = found[future_cols].sum().mean()  # averaged over the later models
         rows.append({
             "scenario": scenario,
             "fold": fold,
@@ -144,7 +148,6 @@ def fold_overview(df):
             "n_found": len(found),
             "accuracy": (part["predicted_class"] == part["true_label"]).mean(),
             "malignant_recall": (malignant["predicted_class"] == MALIGNANT).mean(),
-            "search_success_rate": len(found) / len(part),
             "mean_proximity_l2": found["proximity_l2"].mean(),
             "mean_sparsity": found["sparsity_n_features"].mean(),
             "mean_plausibility": found["plausibility_ae_mse"].mean(),
@@ -173,7 +176,7 @@ if __name__ == "__main__":
     df = pd.DataFrame.from_records(records)
     int_cols = ["new_predicted_class", "sparsity_n_features"] + VALID_COLS
     out_path = "drift_cf_results.csv"
-    df.astype({col: "Int64" for col in int_cols}).to_csv(out_path, index=False, float_format="%.5f")
+    df.astype({col: "Int64" for col in int_cols}).to_csv(out_path, index=False, float_format=CSV_FLOAT_FORMAT)
     print(f"\nSaved: {out_path} ({len(df)} rows x {df.shape[1]} columns)")
     print_results(df)
 

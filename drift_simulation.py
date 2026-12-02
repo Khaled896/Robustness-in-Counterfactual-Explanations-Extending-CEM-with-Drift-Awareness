@@ -46,7 +46,7 @@ import torch
 from sklearn.metrics import accuracy_score, recall_score
 from sklearn.preprocessing import StandardScaler
 
-from cem_prototype import load_raw_data, make_folds, train_classifier
+from cem_prototype import CSV_FLOAT_FORMAT, load_raw_data, make_folds, train_classifier
 
 N_TIME_STEPS = 7
 # Malignant share of the shared chunk 1 (both scenarios). Below the dataset's
@@ -185,6 +185,6 @@ if __name__ == "__main__":
     print(mean_df.to_string(float_format=lambda v: f"{v:.3f}"))
 
     out_path = "drift_time_steps_overview.csv"
-    df.to_csv(out_path, index=False, float_format="%.5f")
+    df.to_csv(out_path, index=False, float_format=CSV_FLOAT_FORMAT)
     print(f"\nSaved: {out_path} ({len(df)} rows = {len(folds)} folds x {len(SCENARIOS)} scenarios "
           f"x {N_TIME_STEPS} steps)")
