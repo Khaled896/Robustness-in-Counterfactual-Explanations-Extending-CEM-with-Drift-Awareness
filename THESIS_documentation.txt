@@ -3715,6 +3715,179 @@ logit re-run in 4.8; kept for the record.
          difference 0.0005, and 0.0008 in summary.csv because of the gain
          columns
 
+4.9.5: Project outline in mindmap.txt, core slides, Handoff.md removed (2026-12-02)
+   - mindmap.txt got a new Part 4 at the end (user request); Parts 1-3 were
+     left unchanged. Part 4 holds:
+       * 4.1 the big picture of the whole project (data -> Phase 1 -> drift
+         simulation -> survival check -> new loss term -> summary)
+       * 4.2 every building block in 2-3 sentences (what, how, why, what it
+         connects to), plus how the blocks connect
+       * 4.3 the core in more depth, with analogies: the loss as forces
+         (magnet, rubber band, fee per feature, realism check), Adam as a
+         hiker, probabilities vs logits (a volume knob already at maximum),
+         and the jury term
+       * 4.4 one patient traced from start to end (B, fold 1, step 4,
+         temporal_mean), with the smoke-test numbers of patient 0
+       * 4.5 round 1 (done) and round 2 (next: the larger-kappa control)
+   - Slide deck "CEM core - visual guide" (user request: pictures only, for
+     the core part; all text stays in mindmap.txt):
+       * 6 slides: the search as a walk across the border, the four forces
+         of the loss, probabilities vs logits, the jury, the one-patient
+         loop, round 1 and round 2
+       * private claude.ai artifact, link at the top of mindmap.txt Part 4
+       * the earlier deck from the mixed run (4.7) is outdated
+   - Handoff.md was deleted by the user, who does not need it anymore. The
+     current state is in this chapter (4.6-4.9) and in mindmap.txt.
+
+4.9.6: mindmap.txt: the MLP, "100% found", and the term part by part (2026-12-02)
+   - The user asked three questions; the answers were added to mindmap.txt:
+       * Part 1, question list: Q11 (is the model an MLP? yes) and Q12 (is it
+         normal that every patient gets a counterfactual? yes, with logits;
+         found does not mean realistic).
+       * Part 4, blocks [5] and [12]: the classifier is a multi-layer
+         perceptron (30 -> 32 -> 16 -> 2, ReLU, Adam, 200 full-batch epochs,
+         cross-entropy). M1 ... M7 are the same MLP, retrained over time.
+       * Part 4, 4.3, two new subsections:
+           + "Is it normal that every patient gets a counterfactual?"
+           + "The temporal mean term, part by part": 14 parts, each with a
+             one-sentence meaning and its place in the code, plus a small
+             made-up example
+   - Why 100% is expected now:
+       * The MLP assigns every point one of the two classes, so the other
+         side of the border always exists.
+       * The features have no hard limits; only the autoencoder term softly
+         penalises unrealistic points.
+       * The logit validity term never saturates.
+       * The surest smoke-test patient (logit gap +62) was still found
+         (L2 6.4).
+       * The rescued patients need large changes (Phase 1: L2 about 3, about
+         21 features). So validity is always reported together with size,
+         sparsity and plausibility.
+   - No code changed.
+
+4.10: Discussion Notes: Why Distance and Sparsity Rise (Effect 1 and Effect 2)
+
+Context (supervisor meeting, summary.csv):
+   - The supervisor said the results are good. In summary.csv validity goes
+     up, but L2 and the number of changed features go up too. Read plainly,
+     that says "one metric better, the others worse".
+   - Two different effects are behind this. Keep them apart in the
+     discussion; they have different causes.
+   - Wording: mean_sparsity counts the changed features, so a HIGHER value
+     means LESS sparse (worse). Plausibility did not get worse in either
+     effect.
+   - [write: one sentence that introduces the two effects]
+
+4.10.1: Effect 1: switching to logits changed WHICH patients are counted
+   (a selection effect)
+   What changed:
+     - First version (probabilities): a counterfactual for 31.6% of the
+       Phase 1 test patients (180 of 569) and for 33.6% at step 1 of Phase 2.
+     - Logit version: 100% (569 of 569).
+   Raw averages, Phase 1, probability -> logit:
+     - L2 0.99 -> 2.37
+     - changed features 13.6 -> 18.7
+     - plausibility 0.20 -> 0.30
+     - Read plainly: "every cost metric got worse".
+   The same patients (paired check against the committed probability files):
+     - The 180 patients found by both versions:
+         + L2 0.98 -> 0.98, features 13.7 -> 14.0
+         + largest change in one patient's L2: 0.11
+         -> the counterfactuals themselves did not change
+     - The 389 newly found patients: L2 3.0, 20.9 features
+         -> they are what pulls the averages up
+     - Phase 2, step 1:
+         + the 382 counterfactuals found by both versions: identical
+           validity on M_7, same L2 (1.19 -> 1.18)
+         + the 756 newly found: L2 4.3 (malignant -> benign) and 3.1
+           (benign -> malignant)
+   Why the old version missed exactly these patients:
+     - The gradient of the probability term is about p * (1 - p), which is
+       almost zero when the model is very sure.
+     - Earlier read-only check (shared M_1, all 5 folds, 569 rows):
+         + every search with p_t0 <= 0.9 succeeded (44 of 44)
+         + every search with p_t0 > 0.999 failed (0 of 301)
+     - Smoke test (B, fold 1, step 4): the 10 patients the old version
+       missed had logit gaps of +14 to +62; the logit version found all 10.
+     - So the skipped patients are the ones far from the border. Patients far
+       from the border need larger changes.
+   Effect on the reference numbers (step 1), only because the hard patients
+   are now included:
+     - B: malignant -> benign 13.65 -> 19.4, benign -> malignant 64.63 -> 78.1
+     - A: 23.7 -> 23.5 and 56.4 -> 73.2
+   Main idea (put in your own words):
+     - The higher averages do not mean worse counterfactuals; they mean
+       more, and harder, patients. The old averages described only the
+       easiest third.
+     - It is a selection (survivorship) effect: averages over different sets
+       of patients cannot be compared directly; compare on the same patients.
+   Insights for the discussion:
+     - The old 2-in-3 failure rate was a numerical artefact of the
+       probability scale. The patients did have counterfactuals.
+     - "Found" is not the same as "useful": the rescued patients need about
+       21 of 30 features changed, which may be hard to act on.
+   - [write: why the paired comparison is the fair one here]
+
+4.10.2: Effect 2: the temporal term changes the counterfactuals themselves
+   (a robustness-cost trade-off)
+   Setting:
+     - In summary.csv, vanilla and temporal_mean both find EVERY patient
+       (n_found 113.8). The comparison is on the same 3,414 patients
+       (2 scenarios x 3 steps x 569).
+     - So "we found more counterfactuals" does not explain this difference.
+       "More valid" here means "more still valid on M_7", not "more found".
+   Numbers (same patients, vanilla -> temporal_mean):
+     - still valid on M_7: 52.1% -> 68.0% (+15.9 points)
+     - L2: 2.350 -> 2.517 (+7.1%)
+     - changed features: 14.64 -> 15.95 (+1.3)
+     - plausibility: 0.358 -> 0.358 (unchanged)
+     - 16.4% of the patients gain validity on M_7, only 0.4% lose it
+   Per run (still valid on M_7 | extra L2 | extra features):
+     A, step 2:  51.3 -> 63.8  |  +5.5%  |  +1.1
+     A, step 4:  43.8 -> 62.9  |  +7.4%  |  +1.4
+     A, step 6:  41.3 -> 70.3  |  +8.7%  |  +1.5
+     B, step 2:  60.8 -> 64.5  |  +3.3%  |  +0.8
+     B, step 4:  63.6 -> 70.5  |  +6.9%  |  +1.2
+     B, step 6:  51.5 -> 75.9  |  +12.0% |  +2.0
+   Why the cost rises (mechanism):
+     - To survive retraining, the counterfactual must land further past the
+       border: past the jury's average, not just today's border. Going
+       further takes a slightly bigger change. What makes it robust is also
+       what makes it cost more.
+     - Hypothesis (not measured): part of the extra features comes from the
+       stricter pruning check, because a feature can only be dropped if both
+       today's model and the jury stay convinced.
+     - How far past the border it lands is measured in 4.11 (supervisor's
+       next step).
+   Main idea (put in your own words):
+     - Robustness has a price: +16 points still valid on M_7, for 7% more
+       distance and about one more feature, with the same realism.
+     - Where the gain is large, the cost is larger too, but the gain grows
+       faster (B: +3.7 points for +3.3% at step 2; +24.4 points for +12.0%
+       at step 6).
+   Insights for the discussion:
+     - The robust-counterfactual literature also reports this trade-off.
+       Pointers (check the exact claims before citing):
+         + Upadhyay et al. 2021, "ROAR"
+         + Black et al. 2022, "Consistent Counterfactuals for Deep Models"
+         + Pawelczyk et al. 2023, "Probabilistically Robust Recourse"
+     - The open question is whether the jury buys validity more cheaply than
+       simply pushing further past the border (round 2).
+   - [write: is about 7% more distance an acceptable price for about 16
+     points more validity in a medical setting?]
+
+4.10.3: How to present the two effects together
+   - Report success rate, validity, L2, sparsity and plausibility side by
+     side, never only one of them.
+   - Effect 1: compare on the same patients (paired). Effect 2: the
+     comparison already is on the same patients.
+   - Suggested order in the discussion:
+       1. The switch to logits fixed the search (Effect 1).
+       2. On that basis, the jury trades a small cost for longer validity
+          (Effect 2).
+       3. Round 2 tests whether this trade is better than a simple margin.
+   - [write: a closing sentence for this part of the discussion]
+
 [End of Chapter 4]
 
 ================================================================================

@@ -64,6 +64,7 @@ PART 1: THE MIND MAP
          |-- max(..., 0): the term stops pushing once the average is convinced
          |-- plain average of all models so far  ("temporal_mean")
          '-- lambda = 150 = c: the new push is as strong as the old one
+         (every part of this formula, and where it is in the code: Part 4, 4.3)
 
 4. THE QUESTIONS WE HAD, AND WHAT WE DECIDED (in the order they came up)
    |-- Q1  Does CEM use hard 0/1 labels, probabilities or logits?
@@ -102,9 +103,19 @@ PART 1: THE MIND MAP
    |-- Q9  What is lambda and why 150?
    |       -> The weight of the new term, chosen so both pushes are equally
    |          strong (it was 75 while the old push was in probabilities).
-   '-- Q10 Is the gain only because the counterfactual lands a bit further away?
-           -> Still open. Round 2 is a "larger margin" control at the same
-              extra distance. Postponed, not ignored.
+   |-- Q10 Is the gain only because the counterfactual lands a bit further away?
+   |       -> Still open. Round 2 is a "larger margin" control at the same
+   |          extra distance. Postponed, not ignored.
+   |-- Q11 Is the model we explain a multi-layer perceptron (MLP)?
+   |       -> Yes. A small MLP: 30 measurements in -> 32 -> 16 -> 2 scores
+   |          out, with ReLU between the layers. M1 ... M7 are the same MLP,
+   |          retrained over time (Part 4, blocks [5] and [12]).
+   '-- Q12 Is it normal that EVERY patient gets a counterfactual?
+           -> Yes, with logits. The other side of the border always exists,
+              the measurements have no hard limits, and the logit magnet
+              never goes flat, so 2,500 steps always reach the border.
+              100% found means the search works, NOT that every
+              counterfactual is realistic or useful (Part 4, 4.3).
 
 5. THE EXPERIMENT
    |-- Breast Cancer Wisconsin, 569 patients, 5 folds (~114 test patients each)
@@ -288,3 +299,394 @@ STEP 8. Conclusion and next step (30 s)
           the past models."
 
    Total: about 4.5 minutes.
+
+
+================================================================================
+PART 4: THE WHOLE PROJECT FROM START TO END (outline)
+================================================================================
+Added 2026-12-02. Parts 1-3 above are unchanged.
+Pictures for the core part (4.3 - 4.5) are in the slide deck
+"CEM core - visual guide" (slides 1-6):
+https://claude.ai/artifact/HfdGBPB7FJttUbGPeFnr26
+
+4.1 THE BIG PICTURE
+
+   Breast Cancer data (569 patients, 30 measurements)
+        |
+        v
+   PHASE 1: build CEM and measure it ............................ cem_prototype.py
+        classifier + autoencoder + CEM search -> baseline file
+        |
+        v
+   PHASE 2a: simulate time ...................................... drift_simulation.py
+        7 data chunks, scenario A (no label drift) and B (label drift)
+        -> 7 retrained models M1 ... M7
+        |
+        v
+   PHASE 2b: do normal counterfactuals survive retraining? ...... drift_cf_experiment.py
+        vanilla CEM at step 1 -> checked on M2 ... M7
+        -> many expire, malignant -> benign worst
+        |
+        v
+   PHASE 2c: the new loss term .................................. drift_cf_temporal.py
+        vanilla vs temporal_mean, made at steps 2, 4, 6 -> checked on the later models
+        |
+        v
+   summary.csv (make_summary.py) + THESIS_documentation.txt + this file
+
+
+4.2 THE BUILDING BLOCKS (what it is, how, why, what it connects to)
+
+  DATA AND SETUP
+   [1] Dataset (load_raw_data)
+       sklearn's Breast Cancer Wisconsin data: 569 patients, 30 tumour
+       measurements, label 0 = malignant, 1 = benign. Real and small, so every
+       experiment runs on a laptop. Everything below starts from it.
+   [2] 5-fold cross-validation (make_folds)
+       The patients are split 5 times into training (~455) and test (~114)
+       patients, so every patient is tested exactly once. All results are the
+       mean (and std) of the 5 folds, so one lucky split cannot fool us.
+   [3] Scaling (StandardScaler)
+       Every measurement is rescaled to mean 0 and std 1, using training data
+       only. A change of "1" then means the same for every feature, so the
+       distance penalties are fair. In Phase 2 it is fitted on chunk 1 and
+       then kept fixed.
+   [4] Class balancing (Phase 1 only)
+       The training set is oversampled to 50% malignant / 50% benign; the test
+       set is never touched. Phase 2 does not balance, because the changing
+       class mix is exactly the drift we study.
+
+  THE MODELS
+   [5] Classifier (Classifier, train_classifier)
+       A multi-layer perceptron (MLP): 30 measurements in -> 32 -> 16 -> 2
+       scores (logits) out, one per class, with ReLU between the layers; the
+       higher score is the decision. It learns with Adam (200 passes over
+       the training data, cross-entropy loss) and reaches about 95-98%
+       accuracy. This is the model whose decisions we explain.
+   [6] Autoencoder (AutoEncoder, train_autoencoder)
+       A network that squeezes a patient into 8 numbers and rebuilds it
+       (30 -> 16 -> 8 -> 16 -> 30). Realistic patients are rebuilt well,
+       strange ones badly; that rebuild error is the "plausibility" of a
+       counterfactual.
+
+  THE CORE (more in 4.3)
+   [7] CEM search (find_counterfactual)
+       Starting from the patient, it adjusts a change "delta" in 2500 small
+       steps until the classifier's decision flips, while keeping the change
+       small, sparse and realistic. Output: the cheapest change that flips
+       the decision, or "not found".
+   [8] Greedy pruning (_greedy_prune)
+       Afterwards, the smallest changes are set to zero one by one, keeping
+       each zero only if the decision stays flipped. This makes the
+       explanation shorter (fewer features to change).
+   [9] Metrics
+       proximity = size of the change (L2); sparsity = number of features
+       changed; plausibility = autoencoder error; validity = whether a
+       (later) model still gives the flipped decision. Failed searches are
+       left blank, never counted as 0.
+
+  PHASE 1
+   [10] Phase 1 run (run_fold in cem_prototype.py)
+       For each fold: train the classifier and autoencoder, find a
+       counterfactual for every test patient, and save one row per patient.
+       The mean over the folds is the baseline
+       (cv_overview_phase1_baseline.csv): every patient found, L2 2.37,
+       18.7 features changed.
+
+  PHASE 2: TIME AND DRIFT
+   [11] Time chunks (make_time_chunks)
+       Each fold's training data is cut into 7 chunks that "arrive" one
+       after another. Chunk 1 is the same in both scenarios (20% malignant).
+       In A, chunks 2-7 keep the same share (~40%); in B it rises to 55% at
+       step 6 and 85% at step 7 (label drift).
+   [12] Retrained models M1 ... M7 (train_time_step_models)
+       M1 learns chunk 1; every next model starts from the previous one and
+       trains on all chunks so far. This mimics a model in use that is
+       updated as data comes in, so its decision boundary moves a little
+       each time. Every Mt is the same MLP as [5]; at step t, Mt is the
+       model we explain.
+   [13] Do counterfactuals survive? (drift_cf_experiment.py)
+       Vanilla CEM explains M1 (step 1); every counterfactual is then checked
+       on M2 ... M7. Many expire, and malignant -> benign is worst
+       (B: 19.4% still valid on M7, benign -> malignant 78.1%).
+   [14] Temporal ensemble term (drift_cf_temporal.py)
+       Counterfactuals made at step 2, 4 or 6 must convince today's model AND
+       the average of all models so far (M1 ... Mt). They are compared with
+       vanilla made at the same step and checked on the later models. They
+       last much longer (up to +24 / +25 points under label drift).
+
+  OUTPUTS AND BOOKKEEPING
+   [15] Overview files (save_cv_overview)
+       One row per fold plus mean and std, with the same columns in every
+       phase, so runs can be compared side by side. Numbers have 3 decimals
+       (CSV_FLOAT_FORMAT).
+   [16] summary.csv (make_summary.py)
+       One row per run (Phase 1, step 1, steps 2/4/6 x 2 methods) with the
+       gain over vanilla. This is the table to show the professor.
+   [17] Reproducibility
+       Every job sets its own random seed, so re-running gives the same
+       numbers; the jobs run in parallel to save time. Every decision is
+       recorded in THESIS_documentation.txt.
+
+  HOW THE BLOCKS CONNECT
+   Phase 1:  data [1] -> folds [2] -> scaling [3] -> balancing [4]
+             -> classifier [5] + autoencoder [6] -> CEM search [7]
+             -> pruning [8] -> metrics [9] -> baseline [10] -> overview [15]
+   Phase 2:  data [1] -> folds [2] -> chunks [11] -> scaling [3] -> M1 ... M7 [12]
+             -> CEM search on M1 [13] or on Mt with the jury term [14]
+             -> pruning [8] -> validity on the later models [9]
+             -> overview [15] -> summary [16]
+
+
+4.3 THE CORE: HOW A COUNTERFACTUAL IS FOUND (a bit deeper)
+
+  THE QUESTION
+   "What is the smallest realistic change to this patient's measurements
+    that would make the model decide the other class?"
+
+  THE PICTURE (slide 1)
+   The patient is a person standing on a map. The model's decision boundary
+   is a border between "malignant land" and "benign land". CEM looks for the
+   shortest, simplest walk across the border, and stops just past the line.
+
+  THE LOSS: the "cost" of a candidate change delta (slide 2)
+   The search tries to make this cost as small as possible:
+     loss = c * f_kappa  +  beta * L1  +  L2  +  gamma * AE
+   - c * f_kappa (c = 150): "the magnet". It pulls the person towards the
+     border. f_kappa = score of the original class minus score of the other
+     class. Once the border is crossed it becomes 0 and the magnet switches
+     off (kappa = 0: no safety margin).
+   - beta * L1 (beta = 1.5): "a fee per road used". Every changed feature
+     costs, so the search changes few features.
+   - L2: "a rubber band tied to the start". Big changes are pulled back, so
+     the change stays small.
+   - gamma * AE (gamma = 0.2): "a realism check". The autoencoder flags
+     combinations of measurements that real patients do not have.
+
+  THE OPTIMIZER: Adam (slides 2 and 5)
+   - Only delta changes; the classifier and the autoencoder stay fixed.
+   - 2500 times: compute the cost, find the direction that lowers it (the
+     gradient), and take a small step (learning rate 0.02).
+   - Adam is like a hiker who remembers the last steps (momentum) and picks
+     a step size for each direction separately.
+   - Each time the decision is flipped, the change is remembered if it is
+     the cheapest so far (beta * L1 + L2). After the loop, pruning removes
+     changes that are not needed.
+
+  ORIGINALLY vs NOW
+   1. Our first version (Phase 1, probabilities)
+      The magnet used probabilities. For a patient the model is 99.9999%
+      sure about, the probability hardly moves while walking, like a volume
+      knob already turned to maximum (slide 3). The magnet was almost off,
+      the rubber band won, and the search gave up for about 2 of 3 patients.
+   2. Logit version (the CEM paper's way, now used everywhere)
+      The magnet uses the raw scores (logits), which keep moving however sure
+      the model is. Every patient now gets a counterfactual, and the ones
+      found before are the same.
+   3. With the temporal term (our contribution)
+      A second magnet, lambda * max(average gap of M1 ... Mt, 0) with
+      lambda = 150. It pulls until the AVERAGE of all models so far is
+      convinced. The walk must cross today's border AND the jury's average
+      border, and the "remember" step and the pruning both check both
+      (slide 4).
+      Why it helps (likely reason): the border wobbles from model to model,
+      and the average border is steadier. A point past the average border
+      is more likely to stay on the new side when the next model moves the
+      border.
+
+  IS IT NORMAL THAT EVERY PATIENT GETS A COUNTERFACTUAL?
+   - Yes, with logits. The MLP gives every possible patient one of the two
+     classes and both classes occur, so the other side of the border always
+     exists. The measurements have no hard limits (only the soft realism
+     check), and the logit magnet never goes flat, so 2,500 steps are
+     enough even for very sure patients. The surest one in the smoke test
+     had a logit gap of +62 and was still found (L2 6.4).
+   - The 2 of 3 failures of the first version were a numerical problem
+     (flat probabilities), not patients without a counterfactual: the same
+     patients are all found now.
+   - Careful: "found" only means "the decision flips". The rescued
+     patients need big changes (Phase 1: L2 about 3, about 21 of 30
+     features), which may not be realistic or useful advice. That is why
+     size, sparsity and plausibility are always reported next to validity,
+     and why search_success_rate (100% everywhere) was removed from the
+     files.
+
+  THE TEMPORAL MEAN TERM, PART BY PART (and where it is in the code)
+   The term:     lambda * max( g_avg(x0 + delta), 0 )
+   The full loss with it (kappa = 0):
+     total = c*max(g_t, 0) + beta*L1 + L2 + gamma*AE  +  lambda*max(g_avg, 0)
+             '------------ vanilla CEM -------------'     '-- new term --'
+     The vanilla magnet c*max(g_t, 0) uses only today's model Mt.
+       code: cem_prototype.py, find_counterfactual ->
+             f_score = torch.clamp(logits[t0] - other_max, min=-kappa)
+
+    1. x0: the patient, its 30 measurements after scaling.
+         code: drift_cf_temporal.py, run_job -> x0 = X_test[idx]
+    2. t0: the class today's model Mt gives the patient now; the
+       counterfactual must move away from it.
+         code: run_job -> preds = clf(X_test).argmax(1); t0 = int(preds[idx])
+               (clf = models[t - 1], i.e. Mt)
+    3. delta: the change we search for. It starts at 0 and Adam changes it.
+         code: cem_prototype.py, find_counterfactual ->
+               delta = torch.zeros_like(x0, requires_grad=True)
+    4. x = x0 + delta: the candidate counterfactual at the current step.
+         code: find_counterfactual -> x_pert = x0 + delta
+    5. M1 ... Mt: the jury, i.e. every model that exists at step t (none
+       from the future).
+         code: run_job -> TemporalEnsembleTerm(models[:t], t0, rho)
+    6. logit_k(x): the two raw scores model k gives x, one per class.
+         code: TemporalEnsembleTerm.gap ->
+               logits = torch.stack([m(x.unsqueeze(0)).squeeze(0) for m in self.models])
+    7. g_k(x) = logit_k(t0) - logit_k(other): model k's gap. Above 0, model
+       k still says t0 (not convinced); below 0, it is convinced.
+         code: gap -> logits[:, self.t0] - logits[:, 1 - self.t0]
+    8. w_k = 1/t: each model's weight. All weights are equal, so this is a
+       plain mean (rho = 1, hence the name "temporal_mean").
+         code: TemporalEnsembleTerm.__init__ -> w = [rho ** (t - k) ...];
+               self.weights = torch.tensor(w) / sum(w)   (rho = 1: all 1/t)
+    9. g_avg(x) = w_1*g_1(x) + ... + w_t*g_t(x): the jury's average gap.
+         code: gap -> torch.sum(self.weights * (...))
+   10. max(g_avg, 0): how far the jury still is from convinced. It is 0
+       once the average gap drops below 0, so the term stops pushing there
+       (no extra margin).
+         code: TemporalEnsembleTerm.loss -> torch.clamp(self.gap(x), min=0.0)
+   11. lambda = 150: the weight of the term. It equals c, so the jury pulls
+       as hard as today's model does.
+         code: drift_cf_temporal.py -> LAM = 150.0;  loss -> self.lam * ...
+   12. Adding it to the loss: Adam now also follows the jury's pull. The
+       models are frozen, so only delta changes.
+         code: find_counterfactual -> total_loss = total_loss + drift_term.loss(x_pert)
+               run_job -> net.requires_grad_(False)
+   13. The extra check: a change only counts as valid if Mt has flipped AND
+       g_avg < 0. It is used when the cheapest change is remembered and
+       during pruning, so pruning cannot undo the jury's work.
+         code: TemporalEnsembleTerm.satisfied -> self.gap(x).item() < 0
+               cem_prototype.py, _is_valid -> used in find_counterfactual
+               (remembering the best delta) and in _greedy_prune
+   14. Vanilla CEM is the same search without parts 5-13 (no jury term).
+         code: METHODS = {"vanilla": None, "temporal_mean": 1.0};
+               run_job -> term = None if rho is None else TemporalEnsembleTerm(...)
+
+   A small made-up example (step 4, so 4 models), with gaps
+   g1 = +3, g2 = +1, g3 = -0.5, g4 = -1:
+     - Today's model M4 is already convinced (g4 < 0), so the vanilla
+       magnet is off: 150 * max(-1, 0) = 0.
+     - The jury's average gap is (3 + 1 - 0.5 - 1) / 4 = +0.625 > 0, so the
+       jury is not convinced yet: the new term is 150 * 0.625 = 93.75.
+     - It keeps pushing until the average gap drops below 0. Only then does
+       the change count as valid.
+
+
+4.4 ONE PATIENT, TRACED FROM START TO END (slide 5)
+   Example: scenario B, fold 1, counterfactual made at step 4, method
+   temporal_mean.
+   1. Prepare: split fold 1 into training and test patients, cut the
+      training patients into 7 chunks (B schedule), fit the scaler on chunk 1.
+   2. Models: train M1 on chunk 1, M2 from M1 on chunks 1-2, ...,
+      M7 on all 7 chunks.
+   3. Realism checker: train the autoencoder on chunks 1-4 (only the data
+      that exists at step 4).
+   4. Take a test patient x0. M4 decides its class t0, e.g. malignant. (In
+      the smoke test, patient 0 had a logit gap of +14.4: M4 was very sure.)
+   5. Start with delta = 0. Repeat 2500 times:
+        a. x = x0 + delta
+        b. vanilla cost: 150 * max(gap of M4, 0) + 1.5 * sum|delta|
+                         + sum delta^2 + 0.2 * AE error of x
+        c. jury cost: 150 * max(average gap of M1 ... M4, 0)
+        d. gradient of the total cost with respect to delta -> Adam moves delta
+        e. if M4 no longer says t0 AND the average gap is below 0: valid.
+           If it is the cheapest valid change so far, remember it.
+   6. Nothing remembered -> "not found" (blank metrics). Otherwise prune the
+      remembered change (3 passes; both checks must still hold).
+   7. Measure: L2 (size), number of changed features, AE error.
+      (Smoke test, patient 0: L2 = 1.56 with vanilla, 1.55 with
+      temporal_mean.)
+   8. The future: ask M5, M6 and M7 whether x0 + delta still gets the flipped
+      decision -> valid_step5, valid_step6, valid_step7 (1 = yes, 0 = no).
+   9. Do this for all ~114 test patients, 5 folds, 2 scenarios, steps 2/4/6
+      and both methods -> overview files -> summary.csv (gain over vanilla).
+   Vanilla is the same loop without step 5c and without the average check
+   in 5e.
+
+
+4.5 NEXT STEPS: ROUND 1 AND ROUND 2 (slide 6)
+   Round 1 (done): add the jury term and compare it with vanilla at steps 2,
+     4 and 6. Counterfactuals last longer in both directions, for a 3-12%
+     larger change.
+   Round 2 (next): a fairness check. The jury's counterfactuals land a bit
+     further past the border, so distance alone might explain the gain. Give
+     today's model alone a safety margin (kappa > 0), chosen so that its
+     counterfactuals are just as far away, and compare how long they last.
+     If the jury still wins, the past models really help; if not, a simple
+     margin would do the same.
+   Optional after round 2: try other lambda values.
+
+
+================================================================================
+PART 5: DISCUSSION NOTES: WHY DISTANCE AND SPARSITY RISE (Effect 1 and 2)
+================================================================================
+Added 2026-12-14, after the supervisor meeting. Full outline with
+"[write: ...]" prompts: THESIS_documentation.txt, 4.10.
+
+THE OBSERVATION
+   In summary.csv validity goes up, but L2 and the number of changed features
+   go up too. Read plainly: "one metric better, the others worse".
+   There are two different effects behind it, so keep them apart.
+   (mean_sparsity counts changed features: HIGHER = less sparse = worse.
+    Plausibility did not get worse.)
+
+                      [ "validity up, but L2 and features up too" ]
+                                      |
+               +----------------------+----------------------+
+               |                                             |
+   EFFECT 1: the switch to logits               EFFECT 2: the jury term
+   changed WHICH patients are counted           changed the counterfactuals
+   (a selection effect)                         (a robustness-cost trade-off)
+
+
+EFFECT 1: MORE, AND HARDER, PATIENTS (probabilities -> logits)
+   |-- Found: 31.6% (180 of 569) -> 100% (569 of 569)
+   |-- Raw averages (Phase 1): L2 0.99 -> 2.37, features 13.6 -> 18.7,
+   |   plausibility 0.20 -> 0.30. Looks like "everything got worse".
+   |-- On the SAME 180 patients: L2 0.98 -> 0.98, features 13.7 -> 14.0
+   |     -> the counterfactuals did not change
+   |-- The 389 newly found patients: L2 3.0, 20.9 features
+   |     -> they pull the averages up
+   |-- Why they were missed: the model was very sure about them (p > 0.999:
+   |   0 of 301 found; p <= 0.9: 44 of 44 found), so the probability magnet
+   |   was flat. These patients are far from the border and need big changes.
+   |-- Reference numbers moved only because of this
+   |   (B, step 1: 13.65 -> 19.4 and 64.63 -> 78.1)
+   '-- In your words: "The higher averages are not worse counterfactuals but
+       more, harder patients; compare on the same patients."
+       Also: "found" is not the same as "useful" (about 21 of 30 features).
+
+EFFECT 2: THE PRICE OF ROBUSTNESS (vanilla -> temporal_mean, same patients)
+   |-- Both methods find EVERY patient (n_found 113.8), so this is the same
+   |   3,414 patients. "More valid" = more still valid on M7, NOT more found.
+   |-- still valid on M7:  52.1% -> 68.0%   (+15.9 points)
+   |-- size of change L2:  2.350 -> 2.517   (+7.1%)
+   |-- changed features:   14.64 -> 15.95   (+1.3)
+   |-- realism (AE):       0.358 -> 0.358   (unchanged)
+   |-- 16.4% of patients gain validity, only 0.4% lose it
+   |-- Per run:     still valid on M7   extra L2   extra features
+   |     A step 2     51.3 -> 63.8        +5.5%       +1.1
+   |     A step 4     43.8 -> 62.9        +7.4%       +1.4
+   |     A step 6     41.3 -> 70.3        +8.7%       +1.5
+   |     B step 2     60.8 -> 64.5        +3.3%       +0.8
+   |     B step 4     63.6 -> 70.5        +6.9%       +1.2
+   |     B step 6     51.5 -> 75.9       +12.0%       +2.0
+   |-- Why: to survive retraining it must land further past the border
+   |   (past the jury's average), which takes a slightly bigger change.
+   |   (Hypothesis: the stricter pruning check also keeps a few more features.)
+   |-- The literature reports the same trade-off (ROAR 2021; Black et al.
+   |   2022; Pawelczyk et al. 2023; check before citing)
+   '-- In your words: "Robustness has a price: +16 points validity for +7%
+       distance and about one more feature, with the same realism."
+
+HOW TO TELL IT
+   1. The switch to logits fixed the search (Effect 1).
+   2. On that basis, the jury trades a small cost for longer validity
+      (Effect 2).
+   3. Open: is the jury cheaper than simply pushing further past the border?
+      -> first measure how far past the border it lands (Part 6), then round 2.
