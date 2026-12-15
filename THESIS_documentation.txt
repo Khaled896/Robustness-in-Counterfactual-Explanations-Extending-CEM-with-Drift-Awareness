@@ -3905,8 +3905,8 @@ Context (supervisor meeting, summary.csv):
        * Run time: 65 min with 8 workers. A first attempt was stopped
          because the computer ran low on memory; the script was then made
          resumable.
-       * Output: margins.csv in the temporary scratch folder (not in the
-         project).
+       * Output: margins.csv, first in the temporary scratch folder; now
+         in the project, made by measure_margin.py (4.11.5).
    - What was measured for each counterfactual x_cf:
        * margin_today = logit(new class) - logit(t0) of today's model Mt at
          x_cf.
@@ -4001,6 +4001,39 @@ Context (supervisor meeting, summary.csv):
        * Otherwise the search keeps the cheapest crossing, which lies right
          at the border, and kappa would have little or no effect on the
          final counterfactual.
+
+4.11.5: The measurement as project files (user decision, 2026-12-15)
+   - measure_margin.py (new script):
+       * Re-runs drift_cf_temporal.run_job unchanged for all 60 jobs.
+       * Two small wrappers only look at what run_job does: one keeps
+         M1..M7, the other measures every counterfactual that
+         find_counterfactual returns. So the counterfactuals are exactly
+         those of drift_cf_temporal_results.csv.
+       * Measures margin_today, margin_jury, share_past and dist_past
+         (definitions in 4.11.1; the distance by bisection along the straight
+         line from the patient to the counterfactual).
+       * Resumable: finished jobs are kept in margin_parts/ (ignored by git)
+         and skipped after a restart; the folder is deleted at the end. This
+         was added because the first attempt was stopped by low memory.
+       * Run time: about 65 min with 8 workers (PYTHON_CPU_COUNT=8).
+   - margins.csv (new file, kept like the other CSV files):
+       * 6,828 rows x 22 columns: the 18 columns of
+         drift_cf_temporal_results.csv, then margin_today, margin_jury,
+         share_past, dist_past.
+       * Same row order and number format as the other files (3 decimals,
+         CSV_FLOAT_FORMAT; whole numbers stay whole).
+   - How the file was made:
+       * Written with the script's own save step from the finished
+         measurement of 4.11.1, so the 65-minute run was not repeated.
+       * Check: on 3 patients (B, fold 1, step 4, both methods) the new
+         script gives the same values as that measurement (differences
+         about 1e-16).
+       * Check: the first 18 columns of margins.csv are identical, as text,
+         to drift_cf_temporal_results.csv.
+       * Check: no number has more than 3 decimals.
+       * A fresh run of measure_margin.py gives the same file.
+   - mindmap.txt Part 6 now also describes the file and holds a 4-minute
+     presentation of the measurement (user request).
 
 [End of Chapter 4]
 

@@ -222,8 +222,14 @@ PART 2: WHERE TO FIND WHAT
    drift_cf_temporal_results.csv  one row per patient, method and step
    cv_overview_phase1_baseline.csv  Phase 1 baseline (no drift)
    cv_overview_phase2_drift.csv     vanilla made at step 1 (table A, "now")
+   margins.csv                      how far past the border each counterfactual
+                                    lands: the columns of
+                                    drift_cf_temporal_results.csv plus
+                                    margin_today, margin_jury, share_past,
+                                    dist_past (made by measure_margin.py; Part 6)
    THESIS_documentation.txt         4.6 options, 4.7 first (mixed) run,
-                                    4.8 switch to logits, 4.9 clean-up
+                                    4.8 switch to logits, 4.9 clean-up,
+                                    4.10 discussion notes, 4.11 margins
 
 ================================================================================
 PART 3: THE PRESENTATION (about 4-5 minutes), as a thought-process flow
@@ -702,7 +708,7 @@ THE QUESTION
    decision border does the new term put the counterfactual, compared with
    vanilla? That tells us how big a margin (kappa) round 2 should test.
 
-HOW IT WAS MEASURED (read-only, no project file changed)
+HOW IT WAS MEASURED (measure_margin.py -> margins.csv)
    |-- All 60 jobs re-run unchanged; the counterfactuals were checked to be
    |   identical to the results file. Then three things were measured:
    |-- margin past today's border = logit(new class) - logit(old class) of
@@ -764,3 +770,84 @@ WHAT IT MEANS FOR ROUND 2
        check (remembering the best change, and pruning), as was done for the
        jury term. Otherwise the search keeps the cheapest crossing, right at
        the border, and kappa would hardly matter.
+
+THE FILE: margins.csv (6,828 rows = 2 scenarios x 3 steps x 2 methods x 569)
+   |-- the 18 columns of drift_cf_temporal_results.csv (identical), plus:
+   |-- margin_today  how far past TODAY's border, in logits (0 = on it)
+   |-- margin_jury   the same for the jury's average border (> 0 = convinced)
+   |-- dist_past     how much of the change (L2) lies beyond today's border
+   '-- share_past    the same as a share of the whole change
+   Example rows (B, step 6, fold 1):
+     patient  method         margin_today  margin_jury  dist_past   L2    valid M7
+     1        vanilla            0.025       -9.487       0.002    6.095     0
+     1        temporal_mean      8.158        0.047       0.551    6.741     0
+     2        vanilla            0.009        1.393       0.000    1.751     1
+     2        temporal_mean      0.059        1.472       0.002    1.736     1
+     (patient 2: vanilla already convinced the jury, so almost nothing changes)
+
+PRESENTATION: "HOW FAR PAST THE BORDER?" (about 4 minutes)
+
+STEP 1. Why we measured this (30 s)
+   Say:  "After round 1 the question was: does the gain come from the jury,
+          or just from pushing further past the border? Before testing that,
+          you asked how much further the new term actually pushes. That is
+          what we measured."
+
+STEP 2. What and how (60 s)
+   Say:  "We re-ran the same 6,828 searches, same patients and both methods,
+          and checked that the counterfactuals are identical. For each one we
+          measured three things:
+          - the margin past today's border: the model's score for the new
+            class minus the score for the old class, at the counterfactual.
+            0 means exactly on the border. It is in logits, the same unit as
+            kappa, and we also turned it into the model's confidence.
+          - the same margin for the jury's average border.
+          - the distance past the border: walking along the straight line
+            from the patient to the counterfactual, we find where the decision
+            flips and measure how much of the change lies beyond that point."
+
+STEP 3. One patient (30 s)
+   Show: B, step 6, malignant -> benign:
+                                vanilla                temporal_mean
+     margin past today's border 0.004 (50.1% sure)     3.58 (97.3% sure)
+     jury convinced?            no (-3.34)             just (+0.016)
+     size of change (L2)        2.03                   2.30 (+0.27, of which
+                                                       0.26 past the border)
+     still valid on M7?         no                     yes
+   Say:  "Vanilla stops exactly on the border, a coin flip, and expires. The
+          jury term pushes it further, and it survives."
+
+STEP 4. The overall numbers (60 s)
+   Show: the table in THE ANSWER above, and per step:
+         A 1.1 / 2.5 / 3.5 and B 0.8 / 2.2 / 4.2 logits added.
+   Say:  "Vanilla lands on the border: 0.02 logits, 50.6% sure. temporal_mean
+          adds 2.4 logits on average (median 1.2), so the model is about 75%
+          sure. Almost all of the extra cost is spent past the border. It
+          grows with the number of models, like the validity gain. And it is
+          uneven: for 23% of the patients nothing changes, the other 77% are
+          pushed about 3 logits further, and their validity rises from 52%
+          to 73%."
+
+STEP 5. What it tells us (45 s)
+   Show: the bars in VALIDITY ON M7 GROWS WITH THE MARGIN.
+   Say:  "Validity follows the margin: 51, 60, 73, 85%. Convincing the jury
+          but staying on today's border does not help (46%). So much of the
+          gain may come from the margin itself. But this is a correlation, not
+          a controlled test, and that is what round 2 checks."
+
+STEP 6. How it helps round 2 (45 s)
+   Say:  "Kappa is in logits, so the values to try come straight from this
+          measurement. Proposal: vanilla with a few kappa values (0.5, 1, 2,
+          4, 6) gives a curve of validity against size of change. If
+          temporal_mean lies above that curve, the jury buys robustness more
+          cheaply than a simple margin; if it lies on it, the distance
+          explains the gain. Technically, kappa must also enter the validity
+          check, as the jury term does, or the search keeps the crossing right
+          at the border."
+
+CONCLUSION IN ONE BREATH
+   "Vanilla lands exactly on the border, which is why it expires. The jury
+    adds about 2.4 logits on average, adapted to each patient and growing with
+    the number of models. Almost all of the extra cost is spent past the
+    border. Validity follows the margin, so round 2 with a kappa sweep will
+    tell us whether the jury is more than just distance."
