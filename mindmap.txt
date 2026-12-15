@@ -690,3 +690,77 @@ HOW TO TELL IT
       (Effect 2).
    3. Open: is the jury cheaper than simply pushing further past the border?
       -> first measure how far past the border it lands (Part 6), then round 2.
+
+
+================================================================================
+PART 6: HOW FAR PAST THE BORDER? (supervisor's next step before round 2)
+================================================================================
+Added 2026-12-15. Full version: THESIS_documentation.txt, 4.11.
+
+THE QUESTION
+   Before round 2, the supervisor wanted to know: how much further past the
+   decision border does the new term put the counterfactual, compared with
+   vanilla? That tells us how big a margin (kappa) round 2 should test.
+
+HOW IT WAS MEASURED (read-only, no project file changed)
+   |-- All 60 jobs re-run unchanged; the counterfactuals were checked to be
+   |   identical to the results file. Then three things were measured:
+   |-- margin past today's border = logit(new class) - logit(old class) of
+   |   today's model at the counterfactual (0 = on the border, > 0 = past
+   |   it). This is the same unit as kappa.
+   |-- margin past the jury's border = the same for the average of M1 ... Mt
+   '-- distance past the border = the part of the change that lies beyond
+       today's border (in L2 units)
+
+THE ANSWER (mean of all 3,414 patients)
+                                   vanilla   temporal_mean   added
+   margin past today's border       0.02        2.38         +2.36 logits
+   today's model sure of new class  50.6%       75.5%
+   margin past the jury's border   -1.73       +0.30
+   distance past today's border     0.002       0.175        +0.174
+   total size of change (L2)        2.350       2.517        +0.167
+
+   |-- Vanilla lands exactly ON the border: a 50.6% vs 49.4% decision.
+   |   That is why so many vanilla counterfactuals expire.
+   |-- The jury adds about 2.4 logits (median 1.2): today's model is then
+   |   about 75% sure instead of 50%.
+   |-- Almost all of the extra cost is spent past the border
+   |   (extra L2 +0.167 is about the extra distance past it, +0.174).
+   |-- It grows with the number of models:
+   |     A: 1.1 (step 2), 2.5 (step 4), 3.5 (step 6)
+   |     B: 0.8 (step 2), 2.2 (step 4), 4.2 (step 6)
+   '-- It is very uneven: about 1/4 of the patients get none (the jury
+       already agreed), almost 1/3 get more than 3 logits.
+
+WHERE THE JURY ACTS
+   |-- 22.6% of vanilla counterfactuals already convince the jury
+   |     -> temporal_mean gives the same counterfactual, same validity
+   |        (50.8% vs 50.6%)
+   '-- 77.4% do not
+         -> pushed 3.1 logits past today's border, and validity on M7
+            goes from 52.4% to 73.1%
+
+VALIDITY ON M7 GROWS WITH THE MARGIN (temporal_mean)
+   margin < 0.1   ##########           51.0%   (28.6% of patients)
+   0.1 - 1        ############         60.4%   (16.7%)
+   1 - 3          ##############       72.6%   (25.7%)
+   > 3            #################    85.0%   (29.0%)
+   '-- Convincing the jury but staying ON today's border: 46.3%, no better
+       than vanilla.
+   -> Hypothesis: much of the gain may come from the margin itself. This is
+      a correlation, not a test, so round 2 is needed to separate "jury" from
+      "distance".
+
+WHAT IT MEANS FOR ROUND 2
+   |-- kappa is in logits, like the measured margin, so the values to try
+   |   follow directly from this measurement.
+   |-- Option A: one kappa per scenario and step = the jury's mean margin
+   |   (A: 1.1 / 2.5 / 3.5; B: 0.8 / 2.2 / 4.2)
+   |-- Option B (recommended): a few kappa values (0.5, 1, 2, 4, 6), which
+   |   give a curve of "validity vs size of change" for vanilla + margin.
+   |   If temporal_mean lies ABOVE that curve, the jury is the cheaper way
+   |   to robustness; if ON it, the distance explains the gain.
+   '-- Needed in the code: the margin must also be part of the validity
+       check (remembering the best change, and pruning), as was done for the
+       jury term. Otherwise the search keeps the cheapest crossing, right at
+       the border, and kappa would hardly matter.

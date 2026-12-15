@@ -3888,6 +3888,120 @@ Context (supervisor meeting, summary.csv):
        3. Round 2 tests whether this trade is better than a simple margin.
    - [write: a closing sentence for this part of the discussion]
 
+4.11: How Far Past the Border? (supervisor's next step before round 2)
+
+4.11.1: Why and how (2026-12-15)
+   - Supervisor's decision: before round 2, measure how much further past
+     the decision border the new term places the counterfactuals, compared
+     with vanilla. This shows how to set up round 2 (the larger-margin
+     control).
+   - Read-only measurement; no project file was changed.
+       * A script outside the project re-ran the project's run_job unchanged
+         for all 60 jobs (2 scenarios x 5 folds x 3 steps x 2 methods). It
+         only measured each counterfactual that run_job found.
+       * Check: the counterfactuals are identical to the ones in
+         drift_cf_temporal_results.csv (L2 equal up to rounding, largest
+         difference 0.0005).
+       * Run time: 65 min with 8 workers. A first attempt was stopped
+         because the computer ran low on memory; the script was then made
+         resumable.
+       * Output: margins.csv in the temporary scratch folder (not in the
+         project).
+   - What was measured for each counterfactual x_cf:
+       * margin_today = logit(new class) - logit(t0) of today's model Mt at
+         x_cf.
+           + 0 = on the border; > 0 = past it
+           + the same unit as kappa in f_kappa
+           + also shown as today's model's probability of the new class:
+             1 / (1 + e^-margin)
+       * margin_jury = the same for the jury's average of M1 ... Mt.
+       * distance past the border = the part of the change delta that lies
+         beyond today's border, measured along the straight line from the
+         patient to the counterfactual (in L2 units).
+
+4.11.2: Results
+   Mean over all 3,414 patients per method:
+
+                                      vanilla   temporal_mean   added
+     margin past today's border       0.02      2.38            +2.36 (median +1.23)
+       (logits)
+     today's model, p(new class)      50.6%     75.5%
+     margin past the jury's border   -1.73      +0.30
+     distance past today's border     0.002     0.175           +0.174
+     share of the change past it      0.1%      8.9%
+     total L2                         2.350     2.517           +0.167
+
+   Margin past today's border, temporal_mean (vanilla: 0.01-0.03 everywhere):
+     A: 1.10 (step 2), 2.46 (step 4), 3.48 (step 6)
+     B: 0.80 (step 2), 2.23 (step 4), 4.21 (step 6)
+   Spread of temporal_mean's margin (10 / 25 / 50 / 75 / 90%):
+     0.01 / 0.05 / 1.24 / 3.45 / 6.41 logits
+
+   Where the jury acts:
+     - 22.6% of the vanilla counterfactuals already convince the jury. For
+       these, temporal_mean gives the same counterfactual (margin 0.02, same
+       L2) and the same validity on M_7 (50.8% vs 50.6%).
+     - 77.4% do not. For these, temporal_mean moves them on average 3.07
+       logits past today's border, and validity on M_7 rises from 52.4% to
+       73.1%.
+
+   Validity on M_7 by margin past today's border (temporal_mean):
+     margin (logits)   share of patients   still valid on M_7
+     < 0.1                  28.6%               51.0%
+     0.1 - 1                16.7%               60.4%
+     1 - 3                  25.7%               72.6%
+     > 3                    29.0%               85.0%
+     - Counterfactuals that convince the jury by a lot (jury margin > 0.5) but
+       sit on today's border (margin < 0.1): 46.3% still valid (n = 486). That
+       is not better than vanilla.
+
+4.11.3: What the numbers say (bullets to put in your own words)
+   - Vanilla lands exactly on the border (kappa = 0): on average its new
+     class wins by 50.6% to 49.4%. That is why so many vanilla
+     counterfactuals expire after retraining.
+   - The new term adds on average 2.4 logits past today's border (median
+     1.2). Today's model is then about 75% sure of the new class instead of
+     50%.
+   - Almost all of the extra cost is spent past the border: the extra L2
+     (+0.167) is about the same as the extra distance past the border
+     (+0.174).
+   - The added margin grows with the number of models (from step 2 to 6),
+     just like the validity gain.
+   - The margin is very uneven. About a quarter of the patients get none
+     (the jury already agreed); almost a third get more than 3 logits. The
+     jury decides for each patient how far to push.
+   - Validity rises clearly with the margin past today's border, while
+     convincing the jury without a margin on today's model does not help.
+     Hypothesis: a large part of the gain may come from the margin itself.
+     This is a correlation, not a controlled test: the patients with large
+     margins are also the ones where the models disagreed. Round 2 is
+     needed to separate the two.
+   - [write: what this means for the question "is it the jury or the
+     distance?"]
+
+4.11.4: What it means for round 2 (suggestions, to decide with the supervisor)
+   - Unit: kappa in f_kappa is in logits, the same unit as the measured
+     margin. So the measurement gives the kappa values to try directly.
+   - Option A, one kappa per scenario and step = the mean margin the jury
+     added:
+       * A: 1.1 / 2.5 / 3.5
+       * B: 0.8 / 2.2 / 4.2
+       * Simple, but a fixed kappa gives EVERY patient the same margin. The
+         jury gives some patients 0 and others more than 6.
+   - Option B (recommended), a small kappa sweep (e.g. 0.5, 1, 2, 4, 6):
+       * Gives a curve of validity on M_7 against L2 for "vanilla + margin".
+       * Put temporal_mean's point on the same plot. If it lies above the
+         curve, the jury buys validity more cheaply than a uniform margin;
+         if it lies on it, the distance explains the gain.
+       * Compare at equal mean L2 (equal cost), not only at equal mean
+         margin.
+   - Required code change for round 2:
+       * The margin must also be part of the validity check (remembering the
+         best delta, and pruning), as was done for the jury term.
+       * Otherwise the search keeps the cheapest crossing, which lies right
+         at the border, and kappa would have little or no effect on the
+         final counterfactual.
+
 [End of Chapter 4]
 
 ================================================================================
